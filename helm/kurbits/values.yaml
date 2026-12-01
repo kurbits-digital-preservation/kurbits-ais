@@ -132,3 +132,28 @@ externalDatabase:
   url: ""
   existingSecret: ""
   existingSecretKey: DATABASE_URL
+
+# ── Databasbackup ────────────────────────────────────────────────────
+backup:
+  enabled: true
+  schedule: "27 23 * * *"
+  timeZone: ""
+  keep: 56
+  prefix: backup-postgres
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  backoffLimit: 2
+  persistence:
+    existingClaim: ""
+    storageClass: ""
+    accessModes:
+      - ReadWriteOnce
+    size: 20Gi
+    keep: true
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 512Mi

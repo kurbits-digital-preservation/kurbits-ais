@@ -85,3 +85,11 @@ IfNotPresent
 {{- fail "postgresql.enabled=false kräver externalDatabase.url, externalDatabase.existingSecret eller app.existingSecret med DATABASE_URL" -}}
 {{- end -}}
 {{- end -}}
+
+{{- define "kurbits.backup.fullname" -}}
+{{- printf "%s-db-backup" (include "kurbits.fullname" .) | trunc 52 | trimSuffix "-" -}}
+{{- end -}}
+
+{{- define "kurbits.backup.claimName" -}}
+{{- .Values.backup.persistence.existingClaim | default (printf "%s-db-backup" (include "kurbits.fullname" .)) -}}
+{{- end -}}
