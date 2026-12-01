@@ -1,10 +1,12 @@
 from flask import Blueprint
 
 bp = Blueprint('v1', __name__)
-
 from app.api.v1 import auth                          # noqa: F401
+from app.api.v1 import sources                       # noqa: F401
 from app.api.v1.nodes import routes                  # noqa: F401
 from app.api.v1.agents import routes                 # noqa: F401
+from app.api.v1 import agent_type_schemas            # noqa: F401
+from app.api.v1.auth_saml import routes              # noqa: F401
 from app.api.v1.locations import routes              # noqa: F401
 from app.api.v1.classifications import routes        # noqa: F401
 from app.api.v1.hierarchy import routes              # noqa: F401
@@ -20,6 +22,7 @@ from app.api.v1.history import routes as history_routes  # noqa
 from app.api.v1.ai import routes as ai_routes # noqa
 from app.api.v1.tasks import routes as task_routes  # noqa: F401
 from app.api.v1.portal import routes as portal_routes  # noqa: F401
+from app.api.v1 import wikidata_export # noqa: F401
 
 @bp.route('/health', methods=['GET'])
 def health():

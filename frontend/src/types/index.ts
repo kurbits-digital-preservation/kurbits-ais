@@ -47,11 +47,18 @@ export interface HierarchyLevel {
   sort_order: number
   can_have_location: boolean
   is_object_level: boolean
-  metadata_schema: { fields: MetadataField[] } | null
+  metadata_schema: { fields: MetadataField[]; record_sources?: LevelSource[] } | null
 }
 
 // ─── Nodes ───────────────────────────────────────────────────────────
-export type NodeStatus = 'draft' | 'published' | 'restricted'
+export type DescriptionStatus = 'draft' | 'final'
+export type AccessStatus = 'open' | 'review' | 'restricted'
+
+export interface NodeState {
+  description_status: DescriptionStatus
+  access_status: AccessStatus
+  portal_published: boolean
+}
 
 export interface NodeStub {
   id: number
@@ -59,7 +66,9 @@ export interface NodeStub {
   ref_code: string
   local_ref: string
   level_of_description: string
-  status: NodeStatus
+  description_status: DescriptionStatus
+  access_status: AccessStatus
+  portal_published: boolean
   date_start: string | null
   date_end: string | null
   has_children: boolean
@@ -99,6 +108,9 @@ export interface NodeDetail extends NodeStub {
   institution_id: number
   hierarchy_type_id: number
   hierarchy_type_name: string | null
+  portal_published_at: string | null
+  access_basis: string | null
+  access_restricted_until: string | null
   description: string | null
   scope_and_content: string | null
   arrangement: string | null
@@ -120,7 +132,7 @@ export interface NodeDetail extends NodeStub {
   attachments: NodeAttachment[]
   notes: NodeNote[]
   is_object: boolean
-  representations: RepresentationStub[] 
+  representations: RepresentationStub[]
   identifiers: NodeIdentifier[]
 }
 
@@ -192,6 +204,8 @@ export interface AgentDetail extends AgentStub {
   institution_id: number
   description: string | null
   website: string | null
+  metadata_spec: Record<string, unknown>
+  metadata_fields: MetadataField[]
   created_at: string
   updated_at: string
   created_by: string | null
@@ -279,10 +293,15 @@ export interface ExternalIntegration {
   result_path: string
   field_mappings: Record<string, string>
   is_active: boolean
+  has_headers?: boolean
+  plugin?: string | null
+  plugin_label?: string
+  plugin_installed?: boolean
+  config?: Record<string, unknown>
+  secrets_set?: string[]
 }
 
 // ─── Representations ─────────────────────────────────────────────────
-
 export interface RepresentationType {
   id: number
   name: string
@@ -334,4 +353,167 @@ export interface RepresentationStub {
   rep_type_name: string | null
   label: string | null
   file_count: number
+}
+
+// ─── Source plugins ──────────────────────────────────────────────────
+export type SourceFillMode = 'empty_only' | 'overwrite'
+
+export interface SourceConfigField {
+  key: string
+  label: string
+  type: 'text' | 'url' | 'textarea' | 'json'
+  required: boolean
+  secret: boolean
+  default: unknown
+  help: string | null
+  placeholder: string | null
+}
+
+export interface SourcePluginInfo {
+  key: string
+  version: string
+  label: string
+  description: string
+  search_hint: string
+  supports: string[]
+  agent_types: string[]
+  config_schema: SourceConfigField[]
+  enabled: boolean
+}
+
+export interface SourceNodeTarget {
+  target: string
+  field: string
+  label: string
+  type: string
+}
+
+export interface SourceKeyInfo {
+  key: string
+  label: string
+  group: string | null
+}
+
+export interface SourceMapping {
+  target: string
+  sources: string[]
+  scheme?: string
+}
+
+export interface LevelSource {
+  integration_id: number
+  fill_mode: SourceFillMode
+  mappings: SourceMapping[]
+}
+
+export interface LevelSourceOption {
+  integration_id: number
+  name: string
+  plugin: string
+  plugin_label: string
+  search_hint: string
+  fill_mode: SourceFillMode
+}
+
+export interface SourceHit {
+  external_id: string
+  label: string
+  description: string | null
+}
+
+export interface SourcePreviewRow {
+  key: string
+  kind: 'node' | 'meta' | 'identifier' | 'agent' | 'name_form'
+  field: string
+  label: string
+  source_key: string | null
+  current: string
+  proposed: string
+  value: unknown
+  scheme: string | null
+  name_form_type?: string | null
+  selectable: boolean
+  selected: boolean
+  status: 'unchanged' | 'attached' | 'conflict' | 'invalid' | null
+  message: string | null
+}
+
+export interface SourcePreview {
+  integration_id: number
+  integration_name: string
+  external_id: string
+  label: string
+  source_url: string | null
+  fill_mode: SourceFillMode
+  rows: SourcePreviewRow[]
+  import_token: string
+}
+
+export interface SourceImport {
+  integration_id: number
+  integration_name: string
+  external_id: string
+  token: string
+  identifiers: { scheme: string; value: string }[]
+}
+
+export interface SourceApplyResult {
+  node: Record<string, string>
+  meta: Record<string, unknown>
+  sourceImport: SourceImport
+}
+
+export interface AgentTypeSchemaInfo {
+  agent_type: AgentType
+  metadata_schema: { fields: MetadataField[]; sources?: AgentSource[] }
+}
+
+// ─── Agent sources ───────────────────────────────────────────────────
+export interface AgentSourceMapping {
+  target: string
+  sources: string[]
+  scheme?: string
+  name_form_type?: string
+}
+
+export interface AgentSource {
+  integration_id: number
+  fill_mode: SourceFillMode
+  mappings: AgentSourceMapping[]
+}
+
+export interface AgentSourceImport {
+  integration_id: number
+  integration_name: string
+  external_id: string
+  token: string
+  identifiers: { scheme: string; value: string }[]
+  name_forms: { type: string; names: string[] }[]
+}
+
+export interface AgentSourceApplyResult {
+  agent: Record<string, string>
+  meta: Record<string, unknown>
+  sourceImport: AgentSourceImport
+}
+
+// ─── Wikidata export ─────────────────────────────────────────────────
+export interface QuickStatementsAgentSummary {
+  id: number
+  name: string
+  qid: string | null
+  action: 'create' | 'update' | 'skip'
+  statements: number
+  warnings: string[]
+}
+
+export interface QuickStatementsResult {
+  commands: string
+  agents: QuickStatementsAgentSummary[]
+  settings: {
+    has_institution_qid: boolean
+    has_reference_template: boolean
+    has_relation_properties: boolean
+    language: string
+  }
 }

@@ -21,7 +21,15 @@
     "password": "Lösenord",
     "signIn": "Logga in",
     "signingIn": "Loggar in…",
-    "error": "Fel e-post eller lösenord"
+    "error": "Fel e-post eller lösenord",
+    "ssoSignIn": "Logga in med SSO",
+    "ssoHint": "Du skickas vidare till din organisations inloggning.",
+    "errors": {
+      "saml_failed": "Inloggningen via SSO misslyckades. Försök igen.",
+      "saml_missing_attribute": "Inloggningstjänsten skickade inte användarnamn eller e-post. Kontakta en administratör.",
+      "saml_email_conflict": "E-postadressen används redan av ett annat konto. Kontakta en administratör.",
+      "account_disabled": "Kontot är inaktiverat."
+    }
   },
   "flags": {
     "title": "Flaggor",
@@ -100,7 +108,6 @@
       "copy": "Kopiera",
       "copied": "Kopierad"
     },
-    "moveToParent": "Flytta till annan överordnad post",
     "moveToParent": "Flytta till annan överordnad post",
     "deleteConfirmSimple": "Ta bort \"{{title}}\"? Detta kan inte ångras.",
     "deleteConfirmWithDescendants_one": "\"{{title}}\" har {{count}} underordnad post.\n\nOm du tar bort den raderas denna post OCH den underordnade posten permanent ({{total}} poster totalt). Detta kan inte ångras.\n\nÄr du helt säker?",
@@ -250,6 +257,23 @@
         "languagePlaceholder": "t.ex. svenska, engelska",
         "findingAids": "Sökmedel",
         "findingAidsPlaceholder": "Hänvisning till eventuella sökmedel…"
+      },
+      "recordSource": {
+        "title": "Hämta från källa",
+        "searchPlaceholder": "Sök…",
+        "noResults": "Inga träffar",
+        "previewError": "Kunde inte hämta posten",
+        "selectAll": "Markera alla",
+        "field": "Fält",
+        "current": "Nuvarande",
+        "new": "Från källan",
+        "empty": "(tomt)",
+        "unchanged": "Oförändrat",
+        "alreadyAttached": "Redan kopplad",
+        "apply_one": "Använd {{count}} fält",
+        "apply_other": "Använd {{count}} fält",
+        "applied": "Ifyllt från {{label}}. Granska formuläret och spara.",
+        "pendingTitle": "Identifierare som läggs till när du sparar"
       }
     },
     "accessions": {
@@ -315,6 +339,49 @@
       "noneYet": "Ingen historik ännu.",
       "revertConfirm": "Återställ till denna version?",
       "revert": "Återställ"
+    },
+    "descriptionStatus": {
+      "draft": "Utkast",
+      "final": "Klar"
+    },
+    "access": {
+      "open": "Fri",
+      "review": "Prövas före utlämnande",
+      "restricted": "Begränsad"
+    },
+    "accessShort": {
+      "review": "Prövas",
+      "restricted": "Begränsad"
+    },
+    "portal": {
+      "published": "I portalen",
+      "notPublished": "Ej i portalen",
+      "publishedAt": "Publicerad {{date}}"
+    },
+    "statusPanel": {
+      "description": "Beskrivning",
+      "portal": "Portal",
+      "access": "Åtkomst",
+      "publish": "Publicera",
+      "publishDescendants": "Publicera underliggande",
+      "unpublish": "Avpublicera",
+      "includeDescendants": "inklusive underliggande poster",
+      "publishNeedsFinal": "Markera beskrivningen som klar för att kunna publicera den.",
+      "draftNeedsUnpublish": "Avpublicera posten innan den sätts till utkast.",
+      "publishResult": "{{published}} publicerade, {{skipped}} hoppades över (utkast, eller överordnad post inte publicerad).",
+      "unpublishConfirm": "Ta bort posten och alla underliggande poster från portalen?",
+      "unpublishResult": "{{count}} poster togs bort från portalen.",
+      "editAccess": "Ändra",
+      "accessBasis": "Lagrum",
+      "accessBasisPlaceholder": "t.ex. 24 kap. 8 § OSL",
+      "accessUntil": "Gäller till och med",
+      "until": "t.o.m. {{date}}",
+      "applyToDescendants": "Tillämpa på alla underliggande poster",
+      "accessUpdated": "{{count}} poster uppdaterades.",
+      "filesNotPublished": "Beskrivningen finns i portalen, men filerna skickas inte dit så länge åtkomsten inte är fri.",
+      "publishWithDescendants": "Publicera inklusive underliggande",
+      "unpublishHint": "Tar också bort alla underliggande poster",
+      "filesNotPublishedShort": "Filerna skickas inte till portalen"
     }
   },
   "bookmark": {
@@ -438,7 +505,13 @@
       "inactive": "inaktiv",
       "lastLogin": "Senast inloggad: {{date}}",
       "removeFromInstitution": "Ta bort från institutionen",
-      "removeConfirm": "Ta bort {{username}} från {{institution}}?"
+      "removeConfirm": "Ta bort {{username}} från {{institution}}?",
+      "addExistingUser": "Lägg till befintlig användare",
+      "search": "Sök användare",
+      "searchPlaceholder": "Användarnamn eller e-post (minst 3 tecken)",
+      "noResults": "Inga användare hittades.",
+      "addFailed": "Det gick inte att lägga till användaren",
+      "ssoManaged": "Användare måste ha loggat in via SSO en gång för att synas här."
     },
     "settings": {
       "institutionDetails": "Institutionsuppgifter",
@@ -632,7 +705,36 @@
       "levelsCount_one": "{{count}} nivå",
       "levelsCount_other": "{{count}} nivåer",
       "selectTypeToManage": "Välj en hierarkityp för att hantera dess nivåer",
-      "selectTypeSubtitle": "Nivåer definierar strukturen för dina arkivbeskrivningar"
+      "selectTypeSubtitle": "Nivåer definierar strukturen för dina arkivbeskrivningar",
+      "recordSources": {
+        "title": "Beskrivningskällor",
+        "hint": "Förifyll beskrivningar på den här nivån från externa system. För varje fält används den första källnyckeln som har ett värde.",
+        "badge_one": "{{count}} källa",
+        "badge_other": "{{count}} källor",
+        "noIntegrations": "Inga källor är konfigurerade. Lägg till en under Administration → Integrationer.",
+        "addSource": "Lägg till källa",
+        "selectSource": "Välj källa…",
+        "removeSource": "Ta bort källa",
+        "fillEmptyOnly": "Fyll bara tomma fält",
+        "fillOverwrite": "Föreslå även att ersätta befintliga värden",
+        "noMappings": "Inga mappningar ännu.",
+        "addMapping": "Lägg till mappning",
+        "useSuggested": "Använd föreslagen mappning",
+        "replaceMappingsConfirm": "Ersätta nuvarande mappningar med pluginens förslag?",
+        "selectTarget": "Målfält…",
+        "coreFields": "Beskrivningsfält",
+        "levelFields": "Nivåns fält",
+        "identifierGroup": "Identifierare",
+        "identifierTarget": "Identifierare (läggs till vid sparning)",
+        "schemePlaceholder": "Identifierarschema, t.ex. SweCRIS",
+        "addSourceKey": "Källa…",
+        "addFallback": "+ reserv…",
+        "or": "eller",
+        "moveEarlier": "Prova tidigare",
+        "incomplete": "Varje mappning behöver ett mål och minst en källnyckel, och identifierare behöver ett schema.",
+        "unsavedFieldsHint": "Bara sparade nivåfält kan mappas. Spara fältschemat först om du nyss lagt till fält.",
+        "save": "Spara källor"
+      }
     },
     "vocab": {
       "clickToEdit": "Klicka för att redigera",
@@ -715,7 +817,8 @@
     "integrations": {
       "entityTypes": {
         "agent": "Agentuppslagning (auktoritet)",
-        "metadata": "Metadatavokabulärfält"
+        "metadata": "Metadatavokabulärfält",
+        "source": "Källplugin (förifyllning)"
       },
       "mappingHelp": "Mappa målfält till dot-sökvägar i varje resultatobjekt.\n\nExempel för {\"persons\": [{\"name_full\": \"...\", \"acc\": \"...\"}]}:\n{\n  \"name\":        \"name_full\",\n  \"identifier\":  \"acc\",\n  \"description\": \"aff_name_en\"\n}\n\nStödda målfält:\n  name, authorized_form, agent_type,\n  date_from, date_to, description,\n  identifier, website",
       "jsonInvalid": "Rubriker eller fältmappningar innehåller ogiltig JSON",
@@ -728,16 +831,21 @@
       "headersHint": "auktoriseringsrubriker, API-nycklar",
       "fieldMappingsJson": "Fältmappningar (JSON)",
       "fieldMappingsHint": "målfält → käll-dot-sökväg",
-      "builtinSources": "Inbyggda auktoritetskällor",
-      "builtinSourcesDesc": "Dessa är alltid tillgängliga i auktoritetsuppslagningen. Inaktivera de som inte är relevanta för din institution.",
       "enabled": "Aktiverad",
       "disabled": "Inaktiverad",
       "intro": "Konfigurera externa API:er för auktoritetsuppslagningar och vokabulärfält. Sökningar proxas via servern så att autentiseringsuppgifter förblir privata.",
       "customIntegrations": "Anpassade integrationer",
-      "customIntegrationsDesc": "Anpassade API:er som söks tillsammans med de inbyggda ovan, eller används i vokabulär-metadatafält.",
-      "addIntegration": "Lägg till integration",
+      "customIntegrationsDesc": "Uppslagningar söks tillsammans med de inbyggda ovan eller används i vokabulär-metadatafält. Källor använder en installerad plugin för att förifylla beskrivningar.",
+      "addIntegration": "Lägg till uppslagning",
       "noneYet": "Inga anpassade integrationer konfigurerade ännu.",
-      "deleteConfirm": "Ta bort \"{{name}}\"?"
+      "deleteConfirm": "Ta bort \"{{name}}\"?",
+      "plugins": "Källplugins",
+      "pluginsDesc": "Installerade plugins som kan förifylla beskrivningar från externa system. Avstängda plugins kan inte användas av institutionen.",
+      "plugin": "Plugin",
+      "pluginNotInstalled": "Plugin saknas",
+      "addSource": "Lägg till källa",
+      "noEnabledPlugins": "Inga källplugins är aktiverade.",
+      "secretSet": "Sparad — lämna tomt för att behålla"
     },
     "identifierSchemes": {
       "headersInvalid": "Rubriker är inte giltig JSON.",
@@ -833,8 +941,22 @@
         "identifierSchemes": "Identifierarscheman",
         "recordsValues": "Poständevärden",
         "labelDesigner": "Etikettdesigner",
-        "portal": "Portal"
+        "portal": "Portal",
+        "agentFields": "Agentfält"
       }
+    },
+    "agentFields": {
+      "intro": "Egna metadatafält för varje agenttyp. Fälten visas i agentformuläret och bland agentens uppgifter, utöver de inbyggda fälten.",
+      "save": "Spara fält",
+      "sourcesTitle": "Källor",
+      "sourcesHint": "Förifyll agenter av den här typen från externa system. För varje fält används den första källnyckeln som har ett värde. Namnformer slår ihop alla valda källnycklar.",
+      "noSourceIntegrations": "Inga källor för den här agenttypen. Lägg till en källa med en plugin som stöder agenter under Administration → Integrationer.",
+      "agentFieldsGroup": "Agentfält",
+      "nameFormGroup": "Namnform",
+      "nameFormTarget": "Namnformer (läggs till vid sparning)",
+      "nameFormTypePlaceholder": "Namnformstyp, t.ex. Alternativt namn",
+      "incomplete": "Varje mappning behöver ett mål och minst en källnyckel. Identifierare behöver ett schema och namnformer en namnformstyp.",
+      "saveSources": "Spara källor"
     }
   },
   "acquisitions": {
@@ -1213,7 +1335,10 @@
       "clear": "rensa",
       "agent": "Agent",
       "agentPlaceholder": "Sök agent…",
-      "agentNoMatch": "Inga matchande agenter"
+      "agentNoMatch": "Inga matchande agenter",
+      "descriptionStatus": "Beskrivningsstatus",
+      "accessStatus": "Åtkomst",
+      "portal": "Portal"
     },
     "fileFilters": {
       "title": "Filfilter",
@@ -1276,7 +1401,13 @@
       "description": "Beskrivning / biografi",
       "descriptionPlaceholder": "Biografisk eller organisatorisk historik…",
       "newAgent": "Ny agent",
-      "editAgent": "Redigera: {{name}}"
+      "editAgent": "Redigera: {{name}}",
+      "typeSpecificFields": "Fält för {{type}}",
+      "source": {
+        "pendingTitle": "Identifierare och namnformer som läggs till när du sparar",
+        "nameCount_one": "{{count}} namn",
+        "nameCount_other": "{{count}} namn"
+      }
     },
     "details": {
       "authorizedForm": "Auktoriserad namnform",
@@ -1338,6 +1469,30 @@
     },
     "emptyState": {
       "title": "Välj en agent för att visa detaljer"
+    },
+    "wikidata": {
+      "button": "Exportera till Wikidata",
+      "title": "Exportera till Wikidata (QuickStatements)",
+      "intro": "Kommandona nedan lägger in uppgifterna i Wikidata. De körs i QuickStatements med ditt eget Wikidata-konto, och du kan granska varje påstående innan de körs. Inget ändras i Wikidata förrän du gör det.",
+      "createMissing": "Skapa nya Wikidata-objekt för agenter som saknar Wikidata-id",
+      "includeArchivesAt": "Lägg till \"arkiv finns hos\" (P485) för agenter som är arkivbildare",
+      "includeAliases": "Lägg till namnformer som alias",
+      "missingInstitutionQid": "Institutionens Wikidata-id är inte inställt i Wikidata-källan, så \"arkiv finns hos\" kan inte läggas till.",
+      "missingReferenceTemplate": "Ingen länkmall för portalen är inställd i Wikidata-källan, så påståendena får ingen källhänvisning.",
+      "action": {
+        "create": "Nytt objekt",
+        "update": "Uppdatera",
+        "skip": "Hoppas över"
+      },
+      "statements_one": "{{count}} påstående",
+      "statements_other": "{{count}} påståenden",
+      "noCommands": "Det finns inget att exportera med de valda inställningarna.",
+      "copy": "Kopiera kommandon",
+      "copied": "Kopierat",
+      "openQuickStatements": "Öppna QuickStatements",
+      "howTo": "I QuickStatements: logga in, välj New batch, klistra in kommandona, välj Import V1 commands och sedan Run.",
+      "includeRelations": "Lägg till relationer till andra agenter som har Wikidata-id",
+      "missingRelationProperties": "Inga relationstyper är kopplade till Wikidata-egenskaper i Wikidata-källan, så inga relationer exporteras."
     }
   },
   "ocr": {
