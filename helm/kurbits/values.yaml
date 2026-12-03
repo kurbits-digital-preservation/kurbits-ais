@@ -24,6 +24,8 @@ app:
   existingSecret: ""
   extraEnv: []
   extraEnvFrom: []
+  extraVolumes: []
+  extraMounts: []
 
 # ── Service & Route ──────────────────────────────────────────────────
 service:

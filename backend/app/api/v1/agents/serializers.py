@@ -5,8 +5,6 @@ OTHER_NAMES_IN_STUB = 3
 
 OTHER_NAMES_IN_STUB = 3
 
-OTHER_NAMES_IN_STUB = 3
-
 
 def serialize_agent_stub(agent: Agent) -> dict:
     return {
