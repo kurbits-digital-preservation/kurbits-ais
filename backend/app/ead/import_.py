@@ -100,16 +100,16 @@ def _parse_normal_date(normal: Optional[str]) -> tuple[Optional[date], Optional[
 
 
 EAD_LEVEL_MAP = {
-    'fonds':     'Fonds',
-    'subfonds':  'Sub-fonds',
-    'series':    'Series',
-    'subseries': 'Sub-series',
-    'file':      'File',
-    'item':      'Item',
-    'collection':'Collection',
-    'recordgrp': 'Fonds',
-    'subgrp':    'Sub-fonds',
-    'class':     'Class',
+    'fonds':      ['Fonds', 'Arkiv'],
+    'subfonds':   ['Sub-fonds'],
+    'series':     ['Series', 'Serie', 'Handlingsslag'],
+    'subseries':  ['Sub-series', 'Underserie', 'Underhandlingsslag'],
+    'file':       ['File', 'Volym', 'Förvaringsenhet'],
+    'item':       ['Item'],
+    'collection': ['Collection'],
+    'recordgrp':  ['Fonds', 'Arkiv'],
+    'subgrp':     ['Sub-fonds'],
+    'class':      ['Class'],
 }
 
 
@@ -119,19 +119,15 @@ def _resolve_level(ead_level: str, otherlevel: Optional[str],
     """Map EAD @level to a level name that exists in the hierarchy type."""
     available = {l.name.lower(): l.name for l in hierarchy_type.levels}
 
-
     if otherlevel and otherlevel.lower() in available:
         return available[otherlevel.lower()]
 
-
-    mapped = EAD_LEVEL_MAP.get(ead_level.lower())
-    if mapped and mapped.lower() in available:
-        return available[mapped.lower()]
-
+    for candidate in EAD_LEVEL_MAP.get(ead_level.lower(), []):
+        if candidate.lower() in available:
+            return available[candidate.lower()]
 
     if ead_level.lower() in available:
         return available[ead_level.lower()]
-
 
     if hierarchy_type.levels:
         fallback = sorted(hierarchy_type.levels, key=lambda l: l.sort_order)[0].name

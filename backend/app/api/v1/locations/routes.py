@@ -29,7 +29,7 @@ def get_location_tree():
     roots = Location.query.filter_by(
         institution_id=current_user.active_institution_id,
         parent_id=None
-    ).order_by(Location.code).all()
+    ).order_by(*Location.sibling_order()).all()
 
     return success([serialize_location_stub(loc) for loc in roots])
 
@@ -44,7 +44,7 @@ def get_location_children(location_id):
     if not loc:
         return error('Location not found', 404)
 
-    children = loc.children.order_by(Location.code).all()
+    children = loc.children.order_by(*Location.sibling_order()).all()
     return success([serialize_location_stub(c) for c in children])
 
 
@@ -482,7 +482,7 @@ def search_locations():
         )
 
     locations = db.session.execute(
-        query.order_by(Location.name).limit(20)
+        query.order_by(*Location.sibling_order()).limit(20)
     ).scalars().all()
 
     return success([{

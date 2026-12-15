@@ -18,7 +18,8 @@ Structure mapping (Allmänna Arkivschemat):
 Structure mapping (Verksamhetsbaserad / classification-based):
     Arkivbildare          → Agent
     Arkiv                 → Node level=Fonds
-    KlassStrukt           → Classification tree under root "Klassificeringsstruktur"
+    KlassStrukt           → Classification tree under root "Klassificeringsstruktur",
+                            in the classification hierarchy "Klassificeringsstruktur (Visual Arkiv)"
     HandlingsSlag         → Node level=Series (linked to Classification)
     FörvaringsenhetRel    → Node level=Volume
     --parse-codes: HandlingsSlag re-parented by HS_Struktur dot-notation
@@ -30,7 +31,6 @@ from __future__ import annotations
 import re
 import sys
 import click
-from xml.etree.ElementTree import iterparse
 
 
 
@@ -77,15 +77,16 @@ def _ips_to_agent_type(ips: str) -> str:
 
 
 def _hyllmeter(raw: str) -> str | None:
-    if not raw or raw == '0':
+    """Arkiv_HyllmeterMetric is stored in centimetres: 15600 -> 156 hm."""
+    if not raw:
         return None
     try:
-        mm = int(raw)
-        if mm == 0:
-            return None
-        return f'{mm / 1000:.1f} hm'
+        cm = int(raw.strip())
     except ValueError:
         return None
+    if cm <= 0:
+        return None
+    return f'{cm / 100:.2f}'.rstrip('0').rstrip('.') + ' hm'
 
 
 def _make_unique_ref(base_ref: str, institution_id: int, parent_id, db, Node) -> str:
@@ -185,6 +186,17 @@ def _va_extent(quantity: str | None, unit: str | None) -> str | None:
     return f'{amount:g} {unit}'
 
 
+def _va_volume_texts(anm: str | None, anmerkn: str | None) -> tuple[str | None, str | None]:
+    """(scope_and_content, general note) for a volume. VA exports *_Anm cut at
+    50 characters and the full text in *_Anmerkningar. When the short text is
+    the start of the long one, the long text is used and no note is added."""
+    if anmerkn and (not anm or anmerkn.startswith(anm)):
+        return anmerkn, None
+    if anmerkn and anmerkn != anm:
+        return anm, anmerkn
+    return anm, None
+
+
 def _va_access_conditions(flag: str, text: str | None) -> str | None:
     text = _clean(text)
     if text:
@@ -200,6 +212,22 @@ def _va_add_note(node_id: int, note_type: str, content: str | None, db, system_u
                                 content=content, created_by_id=system_user_id))
 
 
+def _ensure_level_rel(parent_id: int, child_id: int, db) -> None:
+    from app.models.hierarchy import hierarchy_level_relationships
+    import sqlalchemy as sa
+
+    exists = db.session.execute(
+        sa.select(hierarchy_level_relationships).where(
+            hierarchy_level_relationships.c.parent_id == parent_id,
+            hierarchy_level_relationships.c.child_id == child_id,
+        )
+    ).first()
+    if not exists:
+        db.session.execute(
+            hierarchy_level_relationships.insert().values(parent_id=parent_id, child_id=child_id)
+        )
+
+
 def _ensure_va_hierarchy(institution_id: int, db, log, parse_codes: bool = False) -> tuple:
     """
     Find or create an ISAD(G) hierarchy.
@@ -207,7 +235,6 @@ def _ensure_va_hierarchy(institution_id: int, db, log, parse_codes: bool = False
     Returns (hierarchy_type, {level_name: HierarchyLevel}).
     """
     from app.models import HierarchyType, HierarchyLevel, HierarchyEntityType
-    from app.models.hierarchy import hierarchy_level_relationships
     import sqlalchemy as sa
 
     ht = db.session.execute(
@@ -280,18 +307,7 @@ def _ensure_va_hierarchy(institution_id: int, db, log, parse_codes: bool = False
         ]
 
     for parent, child in relations:
-        exists = db.session.execute(
-            sa.select(hierarchy_level_relationships).where(
-                hierarchy_level_relationships.c.parent_id == parent.id,
-                hierarchy_level_relationships.c.child_id == child.id,
-            )
-        ).first()
-        if not exists:
-            db.session.execute(
-                hierarchy_level_relationships.insert().values(
-                    parent_id=parent.id, child_id=child.id,
-                )
-            )
+        _ensure_level_rel(parent.id, child.id, db)
 
     db.session.flush()
     return ht, levels
@@ -324,9 +340,6 @@ def _get_system_user_id(institution_id: int, db) -> int | None:
     ).scalar()
 
 
-import re as _re
-
-
 def _parse_senastenot(value):
     """'2013-10-16/Axel' -> (date, editor). Only splits into structured parts
     when the leading segment genuinely looks like a date; an unexpected
@@ -338,10 +351,10 @@ def _parse_senastenot(value):
         date_part, editor_part = value.split('/', 1)
         date_part = date_part.strip()
         editor_part = editor_part.strip() or None
-        if _re.match(r'^\d{4}-\d{2}-\d{2}$', date_part):
+        if re.match(r'^\d{4}-\d{2}-\d{2}$', date_part):
             return date_part, editor_part
         return None, value
-    if _re.match(r'^\d{4}-\d{2}-\d{2}$', value):
+    if re.match(r'^\d{4}-\d{2}-\d{2}$', value):
         return value, None
     return None, value
 
@@ -685,8 +698,8 @@ def _import_arkiv(el, agent, institution_id: int, ht, levels, db, log, system_us
             desc = None
         if desc:
             _log_import_event(node.id, desc, db, system_user_id,
-                             change_type='external_edit',
-                             after_data={'senastenot': senastenot, 'date': va_date, 'editor': va_editor})
+                              change_type='external_edit',
+                              after_data={'senastenot': senastenot, 'date': va_date, 'editor': va_editor})
 
     _log_import_event(
         node.id,
@@ -694,9 +707,6 @@ def _import_arkiv(el, agent, institution_id: int, ht, levels, db, log, system_us
         db, system_user_id,
         after_data={'arkiv_id_org': arkiv_id_org} if arkiv_id_org else None,
     )
-
-
-
 
     def _upsert_note(note_type, content):
         if not content:
@@ -785,7 +795,6 @@ def _import_series_parsed(arkiv_el, fonds_node, institution_id, ht, levels, db, 
     """
     from app.models.node import Node
 
-
     series_els: dict[str, object] = {}
     for serie_el in arkiv_el.findall('.//SerieAA'):
         code = _serie_code(serie_el)
@@ -867,6 +876,8 @@ def _import_volym(el, serie_node, institution_id: int, ht, db, log, vol_idx: int
     forvtyp   = _txt_any(el, 'Volyml_FörvaringsenhetTyp', 'Volyml_ForvaringsenhetTyp',
                          'Volym_FörvaringsenhetTyp', 'Volym_ForvaringsenhetTyp') or None
 
+    scope, note = _va_volume_texts(anm, anmerkn)
+
     title     = f'Vol. {volnr}'
     local_ref = _make_unique_ref(volnr, institution_id, serie_node.id, db, Node)
 
@@ -879,7 +890,7 @@ def _import_volym(el, serie_node, institution_id: int, ht, db, log, vol_idx: int
         hierarchy_type_id=ht.id,
         date_start=_year_to_date(date_from),
         date_end=_year_to_date(date_to, end=True),
-        scope_and_content=anm,
+        scope_and_content=scope,
         extent=_va_extent(_txt(el, 'Volym_OmfMgd'), _txt(el, 'Volym_OmfEnhet')),
         access_conditions=_va_access_conditions(sekretess, _txt(el, 'Volym_SekretessText')),
         metadata_spec=_va_metadata(
@@ -893,15 +904,94 @@ def _import_volym(el, serie_node, institution_id: int, ht, db, log, vol_idx: int
     db.session.flush()
     _log_import_event(node.id, 'Created from a Visual Arkiv 7 import.', db, system_user_id)
 
-    if anmerkn and anmerkn != anm:
-        _va_add_note(node.id, 'general', anmerkn, db, system_user_id)
+    _va_add_note(node.id, 'general', note, db, system_user_id)
     _va_add_note(node.id, 'appraisal', gallr_txt, db, system_user_id)
 
     log(f'        Volume: {node.ref_code} -- {title}')
     return node
 
 
-def _ensure_klass_root(institution_id: int, ht, version_label: str, db, log, system_user_id=None) -> object:
+# ─── Classification hierarchy (KlassStrukt) ───────────────────────────
+
+KLASS_HIERARCHY_NAME = 'Klassificeringsstruktur (Visual Arkiv)'
+KLASS_ROOT_LEVEL = 'Klassificeringsstruktur'
+_KLASS_BASE_LEVELS = ['Klassificeringsstruktur', 'Verksamhetsområde', 'Processgrupp', 'Process']
+
+
+def _ensure_klass_level(klass_ht, klass_levels: dict, name: str, parent_name: str | None, db, log):
+    """Get or create a level in the classification hierarchy and allow it under
+    parent_name. Covers levels beyond the base set (Nivå-3 …) as they appear."""
+    from app.models import HierarchyLevel
+
+    lv = klass_levels.get(name.lower())
+    if lv is None:
+        lv = HierarchyLevel(
+            hierarchy_type_id=klass_ht.id,
+            name=name,
+            sort_order=len(klass_levels),
+        )
+        db.session.add(lv)
+        db.session.flush()
+        klass_levels[name.lower()] = lv
+        log(f'  Created classification level: {name}')
+
+    if parent_name:
+        parent = klass_levels.get(parent_name.lower())
+        if parent is None:
+            parent = _ensure_klass_level(klass_ht, klass_levels, parent_name, None, db, log)
+        if parent.id != lv.id:
+            _ensure_level_rel(parent.id, lv.id, db)
+
+    return lv
+
+
+def _ensure_klass_hierarchy(institution_id: int, db, log) -> tuple:
+    """Find or create the classification hierarchy used for KlassStrukt.
+    Returns (hierarchy_type, {lower level name: HierarchyLevel})."""
+    from app.models import HierarchyType, HierarchyLevel, HierarchyEntityType
+    import sqlalchemy as sa
+
+    klass_ht = db.session.execute(
+        sa.select(HierarchyType).where(
+            HierarchyType.institution_id == institution_id,
+            HierarchyType.name == KLASS_HIERARCHY_NAME,
+        )
+    ).scalars().first()
+
+    if klass_ht and klass_ht.entity_type != HierarchyEntityType.CLASSIFICATION:
+        raise RuntimeError(
+            f'Hierarchy type "{KLASS_HIERARCHY_NAME}" exists but is not a classification hierarchy'
+        )
+
+    if not klass_ht:
+        klass_ht = HierarchyType(
+            institution_id=institution_id,
+            name=KLASS_HIERARCHY_NAME,
+            description='Verksamhetsbaserad klassificeringsstruktur från Visual Arkiv',
+            entity_type=HierarchyEntityType.CLASSIFICATION,
+            is_default=False,
+        )
+        db.session.add(klass_ht)
+        db.session.flush()
+        log(f'  Created classification hierarchy: {klass_ht.name}')
+
+    klass_levels = {
+        lv.name.lower(): lv
+        for lv in db.session.execute(
+            sa.select(HierarchyLevel).where(HierarchyLevel.hierarchy_type_id == klass_ht.id)
+        ).scalars().all()
+    }
+
+    previous = None
+    for name in _KLASS_BASE_LEVELS:
+        lv = _ensure_klass_level(klass_ht, klass_levels, name, previous, db, log)
+        previous = lv.name
+
+    db.session.flush()
+    return klass_ht, klass_levels
+
+
+def _ensure_klass_root(institution_id: int, klass_ht, version_label: str, db, log, system_user_id=None) -> object:
     """
     Find or create the root Classification node 'Klassificeringsstruktur'.
     All KlassStrukt nodes are parented under this root.
@@ -915,8 +1005,8 @@ def _ensure_klass_root(institution_id: int, ht, version_label: str, db, log, sys
     existing = db.session.execute(
         sa.select(Classification).where(
             Classification.institution_id == institution_id,
-            Classification.parent_id == None,
-            Classification.hierarchy_type_id == ht.id,
+            Classification.parent_id.is_(None),
+            Classification.hierarchy_type_id == klass_ht.id,
             Classification.code == root_code,
         )
     ).scalars().first()
@@ -928,8 +1018,8 @@ def _ensure_klass_root(institution_id: int, ht, version_label: str, db, log, sys
         institution_id=institution_id,
         name=root_name,
         code=root_code,
-        level_name='Klassificeringsstruktur',
-        hierarchy_type_id=ht.id,
+        level_name=KLASS_ROOT_LEVEL,
+        hierarchy_type_id=klass_ht.id,
         parent_id=None,
         status='published',
         version_label=version_label,
@@ -941,14 +1031,17 @@ def _ensure_klass_root(institution_id: int, ht, version_label: str, db, log, sys
     return root
 
 
-def _import_klass_strukt_tree(arkiv_el, institution_id: int, ht, db, log, system_user_id=None) -> dict[str, object]:
+def _import_klass_strukt_tree(arkiv_el, institution_id: int, klass_ht, klass_levels: dict,
+                              db, log, system_user_id=None) -> dict[str, object]:
     """
     Parse all <KlassStrukt> elements nested inside <Arkiv> and create
-    Classification rows under a root 'Klassificeringsstruktur' node.
+    Classification rows under a root 'Klassificeringsstruktur' node,
+    in the classification hierarchy.
 
-    Levels:  Nivaa 0 -> Verksamhetsomrade
+    Levels:  Nivaa 0 -> Verksamhetsområde
              Nivaa 1 -> Processgrupp
              Nivaa 2 -> Process
+             Nivaa N -> Nivå-N (level created on demand)
 
     Returns dict: Strukturenhet -> Classification instance.
     """
@@ -961,7 +1054,7 @@ def _import_klass_strukt_tree(arkiv_el, institution_id: int, ht, db, log, system
         if klass_ver_el is not None else 'KS'
     )
 
-    root = _ensure_klass_root(institution_id, ht, version_label, db, log, system_user_id)
+    root = _ensure_klass_root(institution_id, klass_ht, version_label, db, log, system_user_id)
     strukt_map: dict[str, Classification] = {}
 
     def _process_klass_el(el, parent_classification):
@@ -973,14 +1066,16 @@ def _import_klass_strukt_tree(arkiv_el, institution_id: int, ht, db, log, system
             return
 
         level_name = _nivaa_to_level_name(nivaa)
-        code       = strukturenhet.split('.')[-1].lstrip('0') or '0'
+        _ensure_klass_level(klass_ht, klass_levels, level_name,
+                            parent_classification.level_name, db, log)
+        code = strukturenhet.split('.')[-1].lstrip('0') or '0'
 
         existing = db.session.execute(
             sa.select(Classification).where(
                 Classification.institution_id == institution_id,
                 Classification.code == code,
                 Classification.parent_id == parent_classification.id,
-                Classification.hierarchy_type_id == ht.id,
+                Classification.hierarchy_type_id == klass_ht.id,
             )
         ).scalars().first()
 
@@ -992,7 +1087,7 @@ def _import_klass_strukt_tree(arkiv_el, institution_id: int, ht, db, log, system
                 name=namn,
                 code=code,
                 level_name=level_name,
-                hierarchy_type_id=ht.id,
+                hierarchy_type_id=klass_ht.id,
                 parent_id=parent_classification.id,
                 status='published',
                 version_label=version_label,
@@ -1182,6 +1277,8 @@ def _import_forvenhrel(el, serie_node, institution_id: int, ht, db, log,
     gallr_txt  = _txt(el, 'ForvenhRel_GallrasText') or None
     forvtyp    = _txt_any(el, 'ForvenhRel_FörvaringsenhetTyp', 'ForvenhRel_ForvaringsenhetTyp') or None
 
+    scope, note = _va_volume_texts(anm, anmerkn)
+
     title     = f'Vol. {beteckning}'
     ref_base  = beteckning if beteckning != '-' else str(vol_idx)
     local_ref = _make_unique_ref(ref_base, institution_id, serie_node.id, db, Node)
@@ -1195,7 +1292,7 @@ def _import_forvenhrel(el, serie_node, institution_id: int, ht, db, log,
         hierarchy_type_id=ht.id,
         date_start=_year_to_date(date_from),
         date_end=_year_to_date(date_to, end=True),
-        scope_and_content=anm,
+        scope_and_content=scope,
         extent=_va_extent(_txt(el, 'ForvenhRel_OmfMgd'), _txt(el, 'ForvenhRel_OmfEnhet')),
         access_conditions=_va_access_conditions(sekretess, _txt(el, 'ForvenhRel_SekretessText')),
         metadata_spec=_va_metadata(
@@ -1209,8 +1306,7 @@ def _import_forvenhrel(el, serie_node, institution_id: int, ht, db, log,
     db.session.flush()
     _log_import_event(node.id, 'Created from a Visual Arkiv 7 import.', db, system_user_id)
 
-    if anmerkn and anmerkn != anm:
-        _va_add_note(node.id, 'general', anmerkn, db, system_user_id)
+    _va_add_note(node.id, 'general', note, db, system_user_id)
     _va_add_note(node.id, 'appraisal', gallr_txt, db, system_user_id)
 
     log(f'        Volume: {node.ref_code} -- {title}')
@@ -1334,8 +1430,9 @@ def _process_arkivbildare(el, institution_id, force_agents, ht, levels, parse_co
         schema = _detect_schema(arkiv_el)
 
         if schema == 'klass':
+            klass_ht, klass_levels = _ensure_klass_hierarchy(institution_id, db, log)
             strukt_map = _import_klass_strukt_tree(
-                arkiv_el, institution_id, ht, db, log, system_user_id
+                arkiv_el, institution_id, klass_ht, klass_levels, db, log, system_user_id
             )
             stats['classifications_created'] += len(strukt_map)
 

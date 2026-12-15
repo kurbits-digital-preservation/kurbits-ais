@@ -15,16 +15,23 @@ XSI_NS = 'http://www.w3.org/2001/XMLSchema-instance'
 
 
 LEVEL_MAP = {
-    'fonds':        'fonds',
-    'sub-fonds':    'subfonds',
-    'series':       'series',
-    'sub-series':   'subseries',
-    'file':         'file',
-    'item':         'item',
-    'collection':   'collection',
-    'recordgrp':    'recordgrp',
-    'subgrp':       'subgrp',
-    'class':        'class',
+    'fonds':              'fonds',
+    'sub-fonds':          'subfonds',
+    'series':             'series',
+    'sub-series':         'subseries',
+    'file':               'file',
+    'item':               'item',
+    'collection':         'collection',
+    'recordgrp':          'recordgrp',
+    'subgrp':             'subgrp',
+    'class':              'class',
+    'arkiv':              'fonds',
+    'serie':              'series',
+    'underserie':         'subseries',
+    'volym':              'file',
+    'handlingsslag':      'series',
+    'underhandlingsslag': 'subseries',
+    'förvaringsenhet':    'file',
 }
 
 

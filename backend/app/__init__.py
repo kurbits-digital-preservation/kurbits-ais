@@ -56,9 +56,11 @@ def create_app(config_name: str = None) -> Flask:
         from app.cli import register_commands
         from app.visual_arkiv_import import register_visual_arkiv_import
         from app.testdata_import import register_testdata_import
+        from app.location_structure_import import register_location_structure_import
         register_commands(app)
         register_visual_arkiv_import(app)
         register_testdata_import(app)
+        register_location_structure_import(app)
 
 
         # Serve React SPA in production
