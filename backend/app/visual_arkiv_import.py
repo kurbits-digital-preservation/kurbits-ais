@@ -186,6 +186,17 @@ def _va_extent(quantity: str | None, unit: str | None) -> str | None:
     return f'{amount:g} {unit}'
 
 
+def _va_volume_texts(anm: str | None, anmerkn: str | None) -> tuple[str | None, str | None]:
+    """(scope_and_content, general note) for a volume. VA exports *_Anm cut at
+    50 characters and the full text in *_Anmerkningar. When the short text is
+    the start of the long one, the long text is used and no note is added."""
+    if anmerkn and (not anm or anmerkn.startswith(anm)):
+        return anmerkn, None
+    if anmerkn and anmerkn != anm:
+        return anm, anmerkn
+    return anm, None
+
+
 def _va_access_conditions(flag: str, text: str | None) -> str | None:
     text = _clean(text)
     if text:
@@ -865,6 +876,8 @@ def _import_volym(el, serie_node, institution_id: int, ht, db, log, vol_idx: int
     forvtyp   = _txt_any(el, 'Volyml_FörvaringsenhetTyp', 'Volyml_ForvaringsenhetTyp',
                          'Volym_FörvaringsenhetTyp', 'Volym_ForvaringsenhetTyp') or None
 
+    scope, note = _va_volume_texts(anm, anmerkn)
+
     title     = f'Vol. {volnr}'
     local_ref = _make_unique_ref(volnr, institution_id, serie_node.id, db, Node)
 
@@ -877,7 +890,7 @@ def _import_volym(el, serie_node, institution_id: int, ht, db, log, vol_idx: int
         hierarchy_type_id=ht.id,
         date_start=_year_to_date(date_from),
         date_end=_year_to_date(date_to, end=True),
-        scope_and_content=anm,
+        scope_and_content=scope,
         extent=_va_extent(_txt(el, 'Volym_OmfMgd'), _txt(el, 'Volym_OmfEnhet')),
         access_conditions=_va_access_conditions(sekretess, _txt(el, 'Volym_SekretessText')),
         metadata_spec=_va_metadata(
@@ -891,8 +904,7 @@ def _import_volym(el, serie_node, institution_id: int, ht, db, log, vol_idx: int
     db.session.flush()
     _log_import_event(node.id, 'Created from a Visual Arkiv 7 import.', db, system_user_id)
 
-    if anmerkn and anmerkn != anm:
-        _va_add_note(node.id, 'general', anmerkn, db, system_user_id)
+    _va_add_note(node.id, 'general', note, db, system_user_id)
     _va_add_note(node.id, 'appraisal', gallr_txt, db, system_user_id)
 
     log(f'        Volume: {node.ref_code} -- {title}')
@@ -1265,6 +1277,8 @@ def _import_forvenhrel(el, serie_node, institution_id: int, ht, db, log,
     gallr_txt  = _txt(el, 'ForvenhRel_GallrasText') or None
     forvtyp    = _txt_any(el, 'ForvenhRel_FörvaringsenhetTyp', 'ForvenhRel_ForvaringsenhetTyp') or None
 
+    scope, note = _va_volume_texts(anm, anmerkn)
+
     title     = f'Vol. {beteckning}'
     ref_base  = beteckning if beteckning != '-' else str(vol_idx)
     local_ref = _make_unique_ref(ref_base, institution_id, serie_node.id, db, Node)
@@ -1278,7 +1292,7 @@ def _import_forvenhrel(el, serie_node, institution_id: int, ht, db, log,
         hierarchy_type_id=ht.id,
         date_start=_year_to_date(date_from),
         date_end=_year_to_date(date_to, end=True),
-        scope_and_content=anm,
+        scope_and_content=scope,
         extent=_va_extent(_txt(el, 'ForvenhRel_OmfMgd'), _txt(el, 'ForvenhRel_OmfEnhet')),
         access_conditions=_va_access_conditions(sekretess, _txt(el, 'ForvenhRel_SekretessText')),
         metadata_spec=_va_metadata(
@@ -1292,8 +1306,7 @@ def _import_forvenhrel(el, serie_node, institution_id: int, ht, db, log,
     db.session.flush()
     _log_import_event(node.id, 'Created from a Visual Arkiv 7 import.', db, system_user_id)
 
-    if anmerkn and anmerkn != anm:
-        _va_add_note(node.id, 'general', anmerkn, db, system_user_id)
+    _va_add_note(node.id, 'general', note, db, system_user_id)
     _va_add_note(node.id, 'appraisal', gallr_txt, db, system_user_id)
 
     log(f'        Volume: {node.ref_code} -- {title}')
