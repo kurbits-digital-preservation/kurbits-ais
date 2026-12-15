@@ -33,6 +33,7 @@ class Location(db.Model):
 
     name: so.Mapped[str] = so.mapped_column(sa.String(200))
     code: so.Mapped[str] = so.mapped_column(sa.String(100))         # unique within parent
+    code_sort: so.Mapped[str] = so.mapped_column(sa.Text, default='', server_default='')
     level_name: so.Mapped[str] = so.mapped_column(sa.String(100))   # e.g. Building, Room, Shelf
     description: so.Mapped[Optional[str]] = so.mapped_column(sa.String(500), nullable=True)
     can_store_nodes: so.Mapped[bool] = so.mapped_column(sa.Boolean, default=False)
@@ -75,7 +76,18 @@ class Location(db.Model):
 
     __table_args__ = (
         sa.UniqueConstraint('code', 'parent_id', 'institution_id', name='uq_location_code_per_parent'),
+        sa.Index('ix_locations_institution_parent_sort', 'institution_id', 'parent_id', 'code_sort'),
     )
+
+    @classmethod
+    def sibling_order(cls):
+        return (cls.code_sort.asc(), cls.name.asc(), cls.id.asc())
+
+    @so.validates('code')
+    def _set_code_sort(self, key, value):
+        from app.models.node import natural_sort_key
+        self.code_sort = natural_sort_key(value)
+        return value
 
     def __repr__(self):
         return f'<Location {self.get_full_path()}>'
@@ -145,7 +157,10 @@ class Location(db.Model):
             'can_store_nodes': self.can_store_nodes,
             'stored_count': self.stored_nodes.count() if self.can_store_nodes else 0,
             'available_capacity': self.get_available_capacity(),
-            'children': [c.get_storage_tree() for c in self.children],
+            'children': [
+                c.get_storage_tree()
+                for c in self.children.order_by(*Location.sibling_order())
+            ],
         }
 
 
