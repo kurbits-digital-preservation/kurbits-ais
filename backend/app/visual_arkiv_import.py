@@ -85,15 +85,16 @@ def _ips_to_agent_type(ips: str) -> str:
 
 
 def _hyllmeter(raw: str) -> str | None:
-    if not raw or raw == '0':
+    """Arkiv_HyllmeterMetric is stored in centimetres """
+    if not raw:
         return None
     try:
-        mm = int(raw)
-        if mm == 0:
-            return None
-        return f'{mm / 1000:.1f} hm'
+        cm = int(raw.strip())
     except ValueError:
         return None
+    if cm <= 0:
+        return None
+    return f'{cm / 100:.2f}'.rstrip('0').rstrip('.') + ' hm'
 
 
 def _make_unique_ref(base_ref: str, institution_id: int, parent_id, db, Node) -> str:
