@@ -3,25 +3,36 @@ Visual Arkiv 7 XML import.
 
 Usage:
     flask import-visual-arkiv --institution-id 1 --file export.xml
+    flask import-visual-arkiv --institution-id 1 --file export.xml --target isad
     flask import-visual-arkiv --institution-id 1 --file export.xml --force-agents
     flask import-visual-arkiv --institution-id 1 --file export.xml --dry-run
     flask import-visual-arkiv --institution-id 1 --file export.xml --parse-codes
 
-Structure mapping (Allmänna Arkivschemat):
-    Arkivbildare  → Agent
-    Arkiv         → Node level=Fonds
-    SerieAA (Y)         → Node level=Series
-    SerieAA (Y+Z)       → Node level=Sub-series    (--parse-codes: child of Y)
-    SerieAA (Y+Z+A)     → Node level=Sub-sub-series (--parse-codes: child of Y+Z)
-    Volym               → Node level=Volume
+--target va (default): each archive goes into a Visual Arkiv hierarchy of its kind.
+--target isad:         every archive goes into the institution's ISAD(G) hierarchy.
 
-Structure mapping (Verksamhetsbaserad / classification-based):
-    Arkivbildare          → Agent
-    Arkiv                 → Node level=Fonds
-    KlassStrukt           → Classification tree under root "Klassificeringsstruktur"
-    HandlingsSlag         → Node level=Series (linked to Classification)
-    FörvaringsenhetRel    → Node level=Volume
-    --parse-codes: HandlingsSlag re-parented by HS_Struktur dot-notation
+                          --target va                     --target isad
+Allmänna arkivschemat     "Visual Arkiv – AAS"            "ISAD(G)"
+    Arkiv                 Arkiv                           Fonds
+    SerieAA (Y)           Serie                           Series
+    SerieAA (Y+Z)         Underserie                      Sub-series
+    SerieAA (Y+Z+A)       Under-underserie                Sub-sub-series
+    Volym                 Volym                           Volume
+
+Verksamhetsbaserad        "Visual Arkiv – VBA"            "ISAD(G)"
+    Arkiv                 Arkiv                           Fonds
+    HandlingsSlag 1       Handlingsslag                   Series
+    HandlingsSlag 1.1     Underhandlingsslag              Sub-series
+    HandlingsSlag 1.1.1   Under-underhandlingsslag        Sub-sub-series
+    FörvaringsenhetRel    Förvaringsenhet                 Volume
+    KlassStrukt           Classification tree under root "Klassificeringsstruktur"
+
+Arkivbildare always becomes an Agent. Y+Z / Y+Z+A and 1.1 / 1.1.1 only become
+children of their parents with --parse-codes; otherwise all series are placed
+directly under the archive.
+
+Fields that only Visual Arkiv has are defined in metadata templates named
+"Visual Arkiv – <level>", which are applied to the levels of the target hierarchy.
 
 The importer uses iterparse so it handles arbitrarily large files.
 """
@@ -30,9 +41,6 @@ from __future__ import annotations
 import re
 import sys
 import click
-from xml.etree.ElementTree import iterparse
-
-
 
 
 def _txt(el, tag: str, default: str = '') -> str:
@@ -118,13 +126,168 @@ def _nivaa_to_level_name(nivaa: str) -> str:
 
 
 
-# ─── Field mapping helpers ───────────────────────────────────────────
+# ─── Target hierarchies ──────────────────────────────────────────────
+# The import works with roles (arkiv, serie, volym …); each target hierarchy
+# maps the roles to its own level names.
+
+ROLE_ARKIV = 'arkiv'
+ROLE_SERIE = 'serie'
+ROLE_UNDERSERIE = 'underserie'
+ROLE_UNDERUNDERSERIE = 'underunderserie'
+ROLE_VOLYM = 'volym'
+ROLE_HANDLINGSSLAG = 'handlingsslag'
+ROLE_UNDERHANDLINGSSLAG = 'underhandlingsslag'
+ROLE_UNDERUNDERHANDLINGSSLAG = 'underunderhandlingsslag'
+ROLE_FORVARINGSENHET = 'forvaringsenhet'
+
+HS_ROLES = [ROLE_HANDLINGSSLAG, ROLE_UNDERHANDLINGSSLAG, ROLE_UNDERUNDERHANDLINGSSLAG]
+
+TARGET_VA = 'va'
+TARGET_ISAD = 'isad'
+
+AAS_HIERARCHY = 'Visual Arkiv – AAS'
+VBA_HIERARCHY = 'Visual Arkiv – VBA'
+ISAD_HIERARCHY = 'ISAD(G)'
+
+TEMPLATE_ARKIV = 'Visual Arkiv – Arkiv'
+TEMPLATE_SERIE = 'Visual Arkiv – Serie'
+TEMPLATE_VOLYM = 'Visual Arkiv – Volym'
+TEMPLATE_HANDLINGSSLAG = 'Visual Arkiv – Handlingsslag'
+TEMPLATE_FORVARINGSENHET = 'Visual Arkiv – Förvaringsenhet'
+
+_AAS_SPEC = {
+    'name': AAS_HIERARCHY,
+    'description': 'Allmänna arkivschemat (Visual Arkiv 7)',
+    'levels': [
+        ('Arkiv',            0, False, TEMPLATE_ARKIV),
+        ('Serie',            2, False, TEMPLATE_SERIE),
+        ('Underserie',       3, False, TEMPLATE_SERIE),
+        ('Under-underserie', 4, False, TEMPLATE_SERIE),
+        ('Volym',            6, True,  TEMPLATE_VOLYM),
+    ],
+    'relations': [
+        ('Arkiv',            'Serie'),
+        ('Arkiv',            'Volym'),
+        ('Serie',            'Underserie'),
+        ('Serie',            'Volym'),
+        ('Underserie',       'Under-underserie'),
+        ('Underserie',       'Volym'),
+        ('Under-underserie', 'Volym'),
+    ],
+    'roles': {
+        ROLE_ARKIV:           'Arkiv',
+        ROLE_SERIE:           'Serie',
+        ROLE_UNDERSERIE:      'Underserie',
+        ROLE_UNDERUNDERSERIE: 'Under-underserie',
+        ROLE_VOLYM:           'Volym',
+    },
+}
+
+_VBA_SPEC = {
+    'name': VBA_HIERARCHY,
+    'description': 'Verksamhetsbaserad arkivredovisning (Visual Arkiv 7)',
+    'levels': [
+        ('Arkiv',                    0, False, TEMPLATE_ARKIV),
+        ('Handlingsslag',            2, False, TEMPLATE_HANDLINGSSLAG),
+        ('Underhandlingsslag',       3, False, TEMPLATE_HANDLINGSSLAG),
+        ('Under-underhandlingsslag', 4, False, TEMPLATE_HANDLINGSSLAG),
+        ('Förvaringsenhet',          6, True,  TEMPLATE_FORVARINGSENHET),
+    ],
+    'relations': [
+        ('Arkiv',                    'Handlingsslag'),
+        ('Arkiv',                    'Förvaringsenhet'),
+        ('Handlingsslag',            'Underhandlingsslag'),
+        ('Handlingsslag',            'Förvaringsenhet'),
+        ('Underhandlingsslag',       'Under-underhandlingsslag'),
+        ('Underhandlingsslag',       'Förvaringsenhet'),
+        ('Under-underhandlingsslag', 'Förvaringsenhet'),
+    ],
+    'roles': {
+        ROLE_ARKIV:                   'Arkiv',
+        ROLE_HANDLINGSSLAG:           'Handlingsslag',
+        ROLE_UNDERHANDLINGSSLAG:      'Underhandlingsslag',
+        ROLE_UNDERUNDERHANDLINGSSLAG: 'Under-underhandlingsslag',
+        ROLE_FORVARINGSENHET:         'Förvaringsenhet',
+    },
+}
+
+_ISAD_SPEC = {
+    'name': ISAD_HIERARCHY,
+    'description': 'General International Standard Archival Description',
+    'levels': [
+        ('Fonds',          0, False, TEMPLATE_ARKIV),
+        ('Series',         2, False, TEMPLATE_SERIE),
+        ('Sub-series',     3, False, TEMPLATE_SERIE),
+        ('Sub-sub-series', 4, False, TEMPLATE_SERIE),
+        ('Volume',         6, True,  TEMPLATE_VOLYM),
+    ],
+    'relations': [
+        ('Fonds',          'Series'),
+        ('Fonds',          'Volume'),
+        ('Series',         'Sub-series'),
+        ('Series',         'Volume'),
+        ('Sub-series',     'Sub-sub-series'),
+        ('Sub-series',     'Volume'),
+        ('Sub-sub-series', 'Volume'),
+    ],
+    'roles': {
+        ROLE_ARKIV:                   'Fonds',
+        ROLE_SERIE:                   'Series',
+        ROLE_UNDERSERIE:              'Sub-series',
+        ROLE_UNDERUNDERSERIE:         'Sub-sub-series',
+        ROLE_VOLYM:                   'Volume',
+        ROLE_HANDLINGSSLAG:           'Series',
+        ROLE_UNDERHANDLINGSSLAG:      'Sub-series',
+        ROLE_UNDERUNDERHANDLINGSSLAG: 'Sub-sub-series',
+        ROLE_FORVARINGSENHET:         'Volume',
+    },
+}
+
+TARGET_SPECS = {
+    TARGET_VA:   {'aa': _AAS_SPEC,  'klass': _VBA_SPEC},
+    TARGET_ISAD: {'aa': _ISAD_SPEC, 'klass': _ISAD_SPEC},
+}
+
+
+class VATarget:
+    """The hierarchy an archive is imported into, and its level name per role.
+    Passed where a HierarchyType is expected: `.id` is the hierarchy type id."""
+
+    def __init__(self, hierarchy_type, roles: dict[str, str]):
+        self.hierarchy_type = hierarchy_type
+        self.roles = roles
+
+    @property
+    def id(self) -> int:
+        return self.hierarchy_type.id
+
+    @property
+    def name(self) -> str:
+        return self.hierarchy_type.name
+
+    def level(self, role: str) -> str:
+        return self.roles[role]
+
+
+# ─── Visual Arkiv metadata templates ─────────────────────────────────
+
+STORAGE_UNIT_TYPES = [
+    'Arkivbox',
+    'Arkivbox 33',
+    'Arkivbox 55',
+    'Arkivbox 80',
+    'Folio',
+    'Kortlåda',
+    'Inbunden',
+    'Digitalt',
+]
 
 STORAGE_UNIT_TYPE_FIELD = {
     'name': 'storage_unit_type',
     'label': 'Förvaringsenhetstyp',
-    'type': 'text',
+    'type': 'select',
     'required': False,
+    'options': STORAGE_UNIT_TYPES,
 }
 PLACEMENT_NOTE_FIELD = {
     'name': 'placement_note',
@@ -139,14 +302,209 @@ DISPOSAL_YEAR_FIELD = {
     'required': False,
 }
 
-# level name -> metadata fields the import fills on that level
-_VA_LEVEL_FIELDS = {
-    'Fonds':          [PLACEMENT_NOTE_FIELD],
-    'Series':         [PLACEMENT_NOTE_FIELD, DISPOSAL_YEAR_FIELD],
-    'Sub-series':     [PLACEMENT_NOTE_FIELD, DISPOSAL_YEAR_FIELD],
-    'Sub-sub-series': [PLACEMENT_NOTE_FIELD, DISPOSAL_YEAR_FIELD],
-    'Volume':         [STORAGE_UNIT_TYPE_FIELD, PLACEMENT_NOTE_FIELD, DISPOSAL_YEAR_FIELD],
+VA_TEMPLATES = {
+    TEMPLATE_ARKIV: {
+        'description': 'Fält från Visual Arkiv för nivån Arkiv.',
+        'fields': [PLACEMENT_NOTE_FIELD],
+    },
+    TEMPLATE_SERIE: {
+        'description': 'Fält från Visual Arkiv för serier i allmänna arkivschemat.',
+        'fields': [PLACEMENT_NOTE_FIELD, DISPOSAL_YEAR_FIELD],
+    },
+    TEMPLATE_VOLYM: {
+        'description': 'Fält från Visual Arkiv för volymer i allmänna arkivschemat.',
+        'fields': [STORAGE_UNIT_TYPE_FIELD, PLACEMENT_NOTE_FIELD, DISPOSAL_YEAR_FIELD],
+    },
+    TEMPLATE_HANDLINGSSLAG: {
+        'description': 'Fält från Visual Arkiv för handlingsslag i verksamhetsbaserad arkivredovisning.',
+        'fields': [PLACEMENT_NOTE_FIELD, DISPOSAL_YEAR_FIELD],
+    },
+    TEMPLATE_FORVARINGSENHET: {
+        'description': 'Fält från Visual Arkiv för förvaringsenheter i verksamhetsbaserad arkivredovisning.',
+        'fields': [STORAGE_UNIT_TYPE_FIELD, PLACEMENT_NOTE_FIELD, DISPOSAL_YEAR_FIELD],
+    },
 }
+
+def _merge_fields(current: list, wanted: list[dict]) -> tuple[list, list[str]]:
+    """Adds wanted fields missing from current, and missing options to select
+    fields. Fields, labels and options that users changed are kept.
+    Returns (fields, list of changes)."""
+    fields = [dict(f) for f in (current or []) if isinstance(f, dict)]
+    changes: list[str] = []
+    for field in wanted:
+        existing = next((f for f in fields if f.get('name') == field['name']), None)
+        if existing is None:
+            new_field = dict(field)
+            if 'options' in new_field:
+                new_field['options'] = list(new_field['options'])
+            fields.append(new_field)
+            changes.append(f'added field "{field["label"]}"')
+            continue
+        if field.get('type') != 'select':
+            continue
+        if existing.get('type') != 'select':
+            existing['type'] = 'select'
+            existing['options'] = list(field['options'])
+            changes.append(f'changed "{existing.get("label", field["label"])}" to a list')
+            continue
+        current_options = [o for o in (existing.get('options') or []) if isinstance(o, str)]
+        missing = [o for o in field['options'] if o not in current_options]
+        if missing:
+            existing['options'] = [*current_options, *missing]
+            changes.append(f'added options {", ".join(missing)} to "{existing.get("label", field["label"])}"')
+    return fields, changes
+
+
+def _ensure_va_template(institution_id: int, name: str, db, log):
+    """Get-or-create a Visual Arkiv metadata template and make sure it has the
+    fields the import fills. Changes users made to the template are kept."""
+    from app.models.metadata_template import MetadataTemplate
+    import sqlalchemy as sa
+
+    spec = VA_TEMPLATES[name]
+    template = db.session.execute(
+        sa.select(MetadataTemplate).where(
+            MetadataTemplate.institution_id == institution_id,
+            MetadataTemplate.name == name,
+            MetadataTemplate.entity_type == 'resource',
+        )
+    ).scalars().first()
+
+    if template is None:
+        fields, _ = _merge_fields([], spec['fields'])
+        template = MetadataTemplate(
+            institution_id=institution_id,
+            name=name,
+            description=spec['description'],
+            entity_type='resource',
+            fields=fields,
+        )
+        db.session.add(template)
+        db.session.flush()
+        log(f'  Created metadata template: {name}')
+        return template
+
+    fields, changes = _merge_fields(template.fields, spec['fields'])
+    if changes:
+        template.fields = fields
+        log(f'  Updated metadata template {name}: {"; ".join(changes)}')
+    return template
+
+
+def _apply_template(level, template, log) -> None:
+    """Copies the template's fields into the level's metadata_schema; fields
+    already on the level are kept. The schema is replaced, not mutated, so the
+    JSON change is saved."""
+    schema = level.metadata_schema if isinstance(level.metadata_schema, dict) else {}
+    fields, changes = _merge_fields(schema.get('fields'), template.fields or [])
+    if changes:
+        level.metadata_schema = {**schema, 'fields': fields}
+        log(f'  Level {level.name} ← {template.name}: {"; ".join(changes)}')
+
+
+def _find_isad_hierarchy(institution_id: int, db):
+    """The institution's ISAD(G) hierarchy: the one named ISAD(G), otherwise the
+    default resource hierarchy unless it is a Visual Arkiv one."""
+    from app.models import HierarchyType, HierarchyEntityType
+    import sqlalchemy as sa
+
+    by_name = db.session.execute(
+        sa.select(HierarchyType).where(
+            HierarchyType.institution_id == institution_id,
+            HierarchyType.name == ISAD_HIERARCHY,
+        )
+    ).scalars().first()
+    if by_name:
+        return by_name
+
+    return db.session.execute(
+        sa.select(HierarchyType).where(
+            HierarchyType.institution_id == institution_id,
+            HierarchyType.entity_type == HierarchyEntityType.RESOURCE,
+            HierarchyType.is_default.is_(True),
+            HierarchyType.name.notin_([AAS_HIERARCHY, VBA_HIERARCHY]),
+        )
+    ).scalars().first()
+
+
+def _ensure_va_hierarchy(institution_id: int, spec: dict, db, log, templates: dict) -> VATarget:
+    """Find or create the hierarchy in `spec` with its levels, allowed
+    parent/child relations and metadata templates. Levels and relations that
+    already exist are kept. `templates` caches templates across hierarchies."""
+    from app.models import HierarchyType, HierarchyLevel, HierarchyEntityType
+    from app.models.hierarchy import hierarchy_level_relationships
+    import sqlalchemy as sa
+
+    if spec is _ISAD_SPEC:
+        ht = _find_isad_hierarchy(institution_id, db)
+    else:
+        ht = db.session.execute(
+            sa.select(HierarchyType).where(
+                HierarchyType.institution_id == institution_id,
+                HierarchyType.name == spec['name'],
+            )
+        ).scalars().first()
+
+    if ht is None:
+        ht = HierarchyType(
+            institution_id=institution_id,
+            name=spec['name'],
+            description=spec['description'],
+            entity_type=HierarchyEntityType.RESOURCE,
+            is_default=False,
+        )
+        db.session.add(ht)
+        db.session.flush()
+        log(f'  Created hierarchy type: {spec["name"]}')
+
+    existing = {
+        lv.name.lower(): lv
+        for lv in db.session.execute(
+            sa.select(HierarchyLevel).where(HierarchyLevel.hierarchy_type_id == ht.id)
+        ).scalars().all()
+    }
+
+    levels = {}
+    for name, sort_order, can_loc, _template in spec['levels']:
+        level = existing.get(name.lower())
+        if level is None:
+            level = HierarchyLevel(
+                hierarchy_type_id=ht.id,
+                name=name,
+                sort_order=sort_order,
+                can_have_location=can_loc,
+            )
+            db.session.add(level)
+            db.session.flush()
+            log(f'  Created level: {ht.name} / {name}')
+        levels[name] = level
+
+    for parent_name, child_name in spec['relations']:
+        parent, child = levels[parent_name], levels[child_name]
+        exists = db.session.execute(
+            sa.select(hierarchy_level_relationships).where(
+                hierarchy_level_relationships.c.parent_id == parent.id,
+                hierarchy_level_relationships.c.child_id == child.id,
+            )
+        ).first()
+        if not exists:
+            db.session.execute(
+                hierarchy_level_relationships.insert().values(
+                    parent_id=parent.id, child_id=child.id,
+                )
+            )
+
+    for name, _sort, _loc, template_name in spec['levels']:
+        if template_name not in templates:
+            templates[template_name] = _ensure_va_template(institution_id, template_name, db, log)
+        _apply_template(levels[name], templates[template_name], log)
+
+    db.session.flush()
+    roles = {role: levels[name].name for role, name in spec['roles'].items()}
+    return VATarget(ht, roles)
+
+
+# ─── Field mapping helpers ───────────────────────────────────────────
 
 _EMPTY_VA_VALUES = ('', '-')
 
@@ -156,17 +514,6 @@ def _clean(value: str | None) -> str | None:
         return None
     value = value.strip()
     return None if value in _EMPTY_VA_VALUES else value
-
-
-def _ensure_metadata_field(level, field: dict, log) -> None:
-    """Adds a field to a level's metadata_schema unless a field with the same
-    name exists. The schema is replaced, not mutated, so the JSON change is saved."""
-    schema = level.metadata_schema if isinstance(level.metadata_schema, dict) else {}
-    fields = list(schema.get('fields') or [])
-    if any(f.get('name') == field['name'] for f in fields if isinstance(f, dict)):
-        return
-    level.metadata_schema = {**schema, 'fields': [*fields, dict(field)]}
-    log(f'  Added metadata field "{field["label"]}" to level {level.name}')
 
 
 def _va_metadata(**values: str | None) -> dict:
@@ -200,101 +547,45 @@ def _va_add_note(node_id: int, note_type: str, content: str | None, db, system_u
                                 content=content, created_by_id=system_user_id))
 
 
-def _ensure_va_hierarchy(institution_id: int, db, log, parse_codes: bool = False) -> tuple:
-    """
-    Find or create an ISAD(G) hierarchy.
-    With parse_codes=True also ensures Sub-series and Sub-sub-series levels exist.
-    Returns (hierarchy_type, {level_name: HierarchyLevel}).
-    """
-    from app.models import HierarchyType, HierarchyLevel, HierarchyEntityType
-    from app.models.hierarchy import hierarchy_level_relationships
-    import sqlalchemy as sa
+# ─── Förvaringsenhetstyp (Volyml_/ForvenhRel_FörvaringsenhetTyp) ─────
 
-    ht = db.session.execute(
-        sa.select(HierarchyType).where(
-            HierarchyType.institution_id == institution_id,
-            HierarchyType.entity_type == HierarchyEntityType.RESOURCE,
-        ).order_by(HierarchyType.is_default.desc())
-    ).scalars().first()
+_VA_LIST_PREFIX = re.compile(r'^\s*\d+\s*[.)]\s*')
+_ARKIVBOX_SIZE = re.compile(r'\b(33|55|80)\b')
 
-    if not ht:
-        log('  Creating ISAD(G) hierarchy type...')
-        ht = HierarchyType(
-            institution_id=institution_id,
-            name='ISAD(G)',
-            description='General International Standard Archival Description',
-            entity_type=HierarchyEntityType.RESOURCE,
-            is_default=True,
-        )
-        db.session.add(ht)
-        db.session.flush()
 
-    existing = {
-        lv.name.lower(): lv
-        for lv in db.session.execute(
-            sa.select(HierarchyLevel).where(HierarchyLevel.hierarchy_type_id == ht.id)
-        ).scalars().all()
-    }
+def _va_storage_unit_type(raw: str | None) -> tuple[str | None, str | None]:
+    """Maps a Visual Arkiv storage unit type to one of STORAGE_UNIT_TYPES.
+    '1. Arkivbox' -> 'Arkivbox', '3. E-arkiv' -> 'Digitalt', '-' -> nothing.
+    Returns (mapped value, raw value); mapped is None when nothing matches."""
+    raw = _clean(raw)
+    if not raw:
+        return None, None
+    text = _VA_LIST_PREFIX.sub('', raw).strip().lower()
 
-    levels = {}
+    for option in STORAGE_UNIT_TYPES:
+        if text == option.lower():
+            return option, raw
 
-    def _get_or_create_level(name: str, sort_order: int, can_loc: bool) -> HierarchyLevel:
-        key = name.lower()
-        if key in existing:
-            return existing[key]
-        lv = HierarchyLevel(
-            hierarchy_type_id=ht.id,
-            name=name,
-            sort_order=sort_order,
-            can_have_location=can_loc,
-        )
-        db.session.add(lv)
-        db.session.flush()
-        existing[key] = lv
-        log(f'  Created level: {name}')
-        return lv
+    if 'arkivbox' in text or text.startswith('box'):
+        size = _ARKIVBOX_SIZE.search(text)
+        return (f'Arkivbox {size.group(1)}' if size else 'Arkivbox'), raw
+    if 'e-arkiv' in text or 'earkiv' in text or 'digital' in text or 'elektronisk' in text:
+        return 'Digitalt', raw
+    if 'folio' in text:
+        return 'Folio', raw
+    if 'kortlåda' in text or 'kortlada' in text:
+        return 'Kortlåda', raw
+    if 'inbunden' in text or 'bok' in text or 'böcker' in text:
+        return 'Inbunden', raw
+    return None, raw
 
-    levels['Fonds']  = _get_or_create_level('Fonds',  0, False)
-    levels['Series'] = _get_or_create_level('Series', 2, False)
-    levels['Volume'] = _get_or_create_level('Volume', 6, True)
 
-    if parse_codes:
-        levels['Sub-series']     = _get_or_create_level('Sub-series',     3, False)
-        levels['Sub-sub-series'] = _get_or_create_level('Sub-sub-series', 4, False)
-
-    for level_name, level in levels.items():
-        for field in _VA_LEVEL_FIELDS.get(level_name, []):
-            _ensure_metadata_field(level, field, log)
-
-    relations = [
-        (levels['Fonds'],  levels['Series']),
-        (levels['Fonds'],  levels['Volume']),
-        (levels['Series'], levels['Volume']),
-    ]
-    if parse_codes:
-        relations += [
-            (levels['Series'],         levels['Sub-series']),
-            (levels['Sub-series'],     levels['Sub-sub-series']),
-            (levels['Sub-series'],     levels['Volume']),
-            (levels['Sub-sub-series'], levels['Volume']),
-        ]
-
-    for parent, child in relations:
-        exists = db.session.execute(
-            sa.select(hierarchy_level_relationships).where(
-                hierarchy_level_relationships.c.parent_id == parent.id,
-                hierarchy_level_relationships.c.child_id == child.id,
-            )
-        ).first()
-        if not exists:
-            db.session.execute(
-                hierarchy_level_relationships.insert().values(
-                    parent_id=parent.id, child_id=child.id,
-                )
-            )
-
-    db.session.flush()
-    return ht, levels
+def _note_unknown_storage_unit_type(node_id: int, raw: str | None, mapped: str | None,
+                                    db, log, system_user_id) -> None:
+    """An unknown VA value is kept as a note on the node so nothing from the export is lost."""
+    if raw and not mapped:
+        log(f'        WARNING: unknown förvaringsenhetstyp "{raw}" — kept as a note')
+        _va_add_note(node_id, 'general', f'Förvaringsenhetstyp i Visual Arkiv: {raw}', db, system_user_id)
 
 
 def _year_to_date(year_str: str | None, end: bool = False):
@@ -324,9 +615,6 @@ def _get_system_user_id(institution_id: int, db) -> int | None:
     ).scalar()
 
 
-import re as _re
-
-
 def _parse_senastenot(value):
     """'2013-10-16/Axel' -> (date, editor). Only splits into structured parts
     when the leading segment genuinely looks like a date; an unexpected
@@ -338,10 +626,10 @@ def _parse_senastenot(value):
         date_part, editor_part = value.split('/', 1)
         date_part = date_part.strip()
         editor_part = editor_part.strip() or None
-        if _re.match(r'^\d{4}-\d{2}-\d{2}$', date_part):
+        if re.match(r'^\d{4}-\d{2}-\d{2}$', date_part):
             return date_part, editor_part
         return None, value
-    if _re.match(r'^\d{4}-\d{2}-\d{2}$', value):
+    if re.match(r'^\d{4}-\d{2}-\d{2}$', value):
         return value, None
     return None, value
 
@@ -603,7 +891,7 @@ def _import_agent(el, institution_id: int, force: bool, db, log) -> tuple:
 
 
 
-def _import_arkiv(el, agent, institution_id: int, ht, levels, db, log, system_user_id=None) -> object:
+def _import_arkiv(el, agent, institution_id: int, ht, db, log, system_user_id=None) -> object:
     from app.models.node import Node, NodeNote, NodeIdentifier
     import sqlalchemy as sa
 
@@ -629,8 +917,18 @@ def _import_arkiv(el, agent, institution_id: int, ht, levels, db, log, system_us
         if candidate and candidate.institution_id == institution_id:
             existing_node = candidate
 
+    if existing_node and existing_node.hierarchy_type_id != ht.id:
+        from app.models import HierarchyType
+        other = db.session.get(HierarchyType, existing_node.hierarchy_type_id)
+        raise ValueError(
+            f'arkiv "{name}" (Visual Arkiv ID {arkiv_id_org}) is already imported into '
+            f'"{other.name if other else existing_node.hierarchy_type_id}" as {existing_node.ref_code}, '
+            f'not "{ht.name}". Delete it first or import with the other --target.'
+        )
+
     if existing_node:
         node = existing_node
+        node.level_of_description = ht.level(ROLE_ARKIV)
         node.title = name
         node.date_start = _year_to_date(date_from)
         node.date_end = _year_to_date(date_to, end=True)
@@ -638,7 +936,7 @@ def _import_arkiv(el, agent, institution_id: int, ht, levels, db, log, system_us
         node.extent = extent
         node.access_conditions = access_conditions
         node.metadata_spec = {**(node.metadata_spec or {}), **metadata}
-        log(f'    Fonds exists (Visual Arkiv ID {arkiv_id_org}) — updated: {node.ref_code} -- {name}')
+        log(f'    {node.level_of_description}: {node.ref_code} -- {name} (updated, Visual Arkiv ID {arkiv_id_org})')
     else:
         # The Visual Arkiv record id is stable and unique within one VA database,
         # unlike Arkiv_Nr which is only unique per archive creator.
@@ -646,13 +944,13 @@ def _import_arkiv(el, agent, institution_id: int, ht, levels, db, log, system_us
         local_ref = _make_unique_ref(base_ref, institution_id, None, db, Node)
         if local_ref != base_ref:
             log(f'    WARNING: reference {base_ref} is already in use at the top level, '
-                f'fonds "{name}" gets {local_ref} instead')
+                f'arkiv "{name}" gets {local_ref} instead')
         node = Node(
             institution_id=institution_id,
             parent_id=None,
             local_ref=local_ref,
             title=name,
-            level_of_description='Fonds',
+            level_of_description=ht.level(ROLE_ARKIV),
             hierarchy_type_id=ht.id,
             date_start=_year_to_date(date_from),
             date_end=_year_to_date(date_to, end=True),
@@ -665,7 +963,7 @@ def _import_arkiv(el, agent, institution_id: int, ht, levels, db, log, system_us
         node.ref_code = f'{_inst.ref_prefix}/{local_ref}'
         db.session.add(node)
         db.session.flush()
-        log(f'    Fonds: {node.ref_code} -- {name}')
+        log(f'    {node.level_of_description}: {node.ref_code} -- {name}')
 
     if arkiv_id_org:
         _upsert_va_identifier(
@@ -722,7 +1020,7 @@ def _import_arkiv(el, agent, institution_id: int, ht, levels, db, log, system_us
 
 
 def _build_serie_node(el, parent_node, level_name, local_ref, institution_id, ht, db, log, system_user_id=None):
-    """Create a single Series / Sub-series / Sub-sub-series node from <SerieAA>."""
+    """Create a single Serie / Underserie / Under-underserie node from <SerieAA>."""
     from app.models.node import Node
 
     title     = _txt(el, 'Serie_Serierubrik') or 'Untitled series'
@@ -755,15 +1053,15 @@ def _build_serie_node(el, parent_node, level_name, local_ref, institution_id, ht
     return node
 
 
-def _import_series_flat(arkiv_el, fonds_node, institution_id, ht, levels, db, log, system_user_id, stats):
-    """Import all SerieAA flat under Fonds (no --parse-codes)."""
+def _import_series_flat(arkiv_el, fonds_node, institution_id, ht, db, log, system_user_id, stats):
+    """Import all SerieAA as Serie directly under Arkiv (no --parse-codes)."""
     from app.models.node import Node
 
     for serie_el in arkiv_el.findall('.//SerieAA'):
         code      = _serie_code(serie_el)
         local_ref = _make_unique_ref(code, institution_id, fonds_node.id, db, Node)
         serie     = _build_serie_node(
-            serie_el, fonds_node, 'Series', local_ref,
+            serie_el, fonds_node, ht.level(ROLE_SERIE), local_ref,
             institution_id, ht, db, log, system_user_id
         )
         stats['series_created'] += 1
@@ -773,39 +1071,37 @@ def _import_series_flat(arkiv_el, fonds_node, institution_id, ht, levels, db, lo
             stats['volumes_created'] += 1
 
 
-def _import_series_parsed(arkiv_el, fonds_node, institution_id, ht, levels, db, log, system_user_id, stats):
+def _import_series_parsed(arkiv_el, fonds_node, institution_id, ht, db, log, system_user_id, stats):
     """
     Import SerieAA building a real tree from Y / Y+Z / Y+Z+A code structure.
 
-    Y        -> Series         (child of Fonds)
-    Y+Z      -> Sub-series     (child of Y node)
-    Y+Z+A    -> Sub-sub-series (child of Y+Z node)
+    Y        -> Serie            (child of Arkiv)
+    Y+Z      -> Underserie       (child of Y)
+    Y+Z+A    -> Under-underserie (child of Y+Z)
 
     If a parent code is missing from the export a stub node is created.
     """
     from app.models.node import Node
 
-
     series_els: dict[str, object] = {}
     for serie_el in arkiv_el.findall('.//SerieAA'):
-        code = _serie_code(serie_el)
-        series_els[code] = serie_el
+        series_els[_serie_code(serie_el)] = serie_el
 
     serie_nodes: dict[str, Node] = {}
 
-    def _get_or_create_parent(parent_code: str, parent_level: str) -> object:
+    def _get_or_create_parent(parent_code: str, parent_level: str, grandparent) -> object:
         if parent_code in serie_nodes:
             return serie_nodes[parent_code]
-        local_ref = _make_unique_ref(parent_code, institution_id, fonds_node.id, db, Node)
+        local_ref = _make_unique_ref(parent_code, institution_id, grandparent.id, db, Node)
         stub = Node(
             institution_id=institution_id,
-            parent_id=fonds_node.id,
+            parent_id=grandparent.id,
             local_ref=local_ref,
             title=parent_code,
             level_of_description=parent_level,
             hierarchy_type_id=ht.id,
         )
-        stub.ref_code = f'{fonds_node.ref_code}/{local_ref}'
+        stub.ref_code = f'{grandparent.ref_code}/{local_ref}'
         db.session.add(stub)
         db.session.flush()
         serie_nodes[parent_code] = stub
@@ -823,22 +1119,17 @@ def _import_series_parsed(arkiv_el, fonds_node, institution_id, ht, levels, db, 
         y, z, a  = _serie_parts(serie_el)
 
         if z and a:
-            parent_code  = y + z
-            parent_level = 'Sub-series'
-            level_name   = 'Sub-sub-series'
-            parent_node  = _get_or_create_parent(parent_code, parent_level)
-            local_ref    = _make_unique_ref(code, institution_id, parent_node.id, db, Node)
+            serie_node  = _get_or_create_parent(y, ht.level(ROLE_SERIE), fonds_node)
+            parent_node = _get_or_create_parent(y + z, ht.level(ROLE_UNDERSERIE), serie_node)
+            level_name  = ht.level(ROLE_UNDERUNDERSERIE)
         elif z:
-            parent_code  = y
-            parent_level = 'Series'
-            level_name   = 'Sub-series'
-            parent_node  = _get_or_create_parent(parent_code, parent_level)
-            local_ref    = _make_unique_ref(code, institution_id, parent_node.id, db, Node)
+            parent_node = _get_or_create_parent(y, ht.level(ROLE_SERIE), fonds_node)
+            level_name  = ht.level(ROLE_UNDERSERIE)
         else:
-            level_name  = 'Series'
             parent_node = fonds_node
-            local_ref   = _make_unique_ref(code, institution_id, fonds_node.id, db, Node)
+            level_name  = ht.level(ROLE_SERIE)
 
+        local_ref = _make_unique_ref(code, institution_id, parent_node.id, db, Node)
         node = _build_serie_node(
             serie_el, parent_node, level_name, local_ref,
             institution_id, ht, db, log, system_user_id
@@ -852,7 +1143,7 @@ def _import_series_parsed(arkiv_el, fonds_node, institution_id, ht, levels, db, 
 
 
 def _import_volym(el, serie_node, institution_id: int, ht, db, log, vol_idx: int, system_user_id=None) -> object:
-    """Create a Volume node from <Volym> (allmänna arkivschemat)."""
+    """Create a Volym node from <Volym> (allmänna arkivschemat)."""
     from app.models.node import Node
 
     volnr     = _txt(el, 'Volym_Volnr') or str(vol_idx)
@@ -864,8 +1155,10 @@ def _import_volym(el, serie_node, institution_id: int, ht, db, log, vol_idx: int
     sekretess = _txt(el, 'Volym_Sekretess', '0')
     gallr_ar  = _txt(el, 'Volym_GallrasAr') or None
     gallr_txt = _txt(el, 'Volym_GallrasText') or None
-    forvtyp   = _txt_any(el, 'Volyml_FörvaringsenhetTyp', 'Volyml_ForvaringsenhetTyp',
-                         'Volym_FörvaringsenhetTyp', 'Volym_ForvaringsenhetTyp') or None
+    forvtyp, forvtyp_raw = _va_storage_unit_type(_txt_any(
+        el, 'Volyml_FörvaringsenhetTyp', 'Volyml_ForvaringsenhetTyp',
+        'Volym_FörvaringsenhetTyp', 'Volym_ForvaringsenhetTyp',
+    ))
 
     title     = f'Vol. {volnr}'
     local_ref = _make_unique_ref(volnr, institution_id, serie_node.id, db, Node)
@@ -875,7 +1168,7 @@ def _import_volym(el, serie_node, institution_id: int, ht, db, log, vol_idx: int
         parent_id=serie_node.id,
         local_ref=local_ref,
         title=title,
-        level_of_description='Volume',
+        level_of_description=ht.level(ROLE_VOLYM),
         hierarchy_type_id=ht.id,
         date_start=_year_to_date(date_from),
         date_end=_year_to_date(date_to, end=True),
@@ -896,8 +1189,9 @@ def _import_volym(el, serie_node, institution_id: int, ht, db, log, vol_idx: int
     if anmerkn and anmerkn != anm:
         _va_add_note(node.id, 'general', anmerkn, db, system_user_id)
     _va_add_note(node.id, 'appraisal', gallr_txt, db, system_user_id)
+    _note_unknown_storage_unit_type(node.id, forvtyp_raw, forvtyp, db, log, system_user_id)
 
-    log(f'        Volume: {node.ref_code} -- {title}')
+    log(f'        {node.level_of_description}: {node.ref_code} -- {title}')
     return node
 
 
@@ -1055,8 +1349,8 @@ def _link_node_to_classification(node, classification, db) -> None:
 
 
 def _build_handlingsslag_node(hs_el, parent_node, institution_id, ht, strukt_map,
-                               db, log, system_user_id, level_name='Series') -> object:
-    """Create a Series/Sub-series node from <HandlingsSlag> and link to Classification."""
+                               db, log, system_user_id, level_name: str) -> object:
+    """Create a Handlingsslag node from <HandlingsSlag> and link it to its Classification."""
     from app.models.node import Node
 
     namn      = _txt(hs_el, 'HS_Namn') or 'Untitled'
@@ -1101,32 +1395,37 @@ def _build_handlingsslag_node(hs_el, parent_node, institution_id, ht, strukt_map
     return node
 
 
-def _import_handlingsslag_flat(hs_grupp, fonds_node, institution_id, ht, levels,
+def _import_handlingsslag_flat(hs_grupp, fonds_node, institution_id, ht,
                                 strukt_map, db, log, system_user_id, stats):
-    """Import all HandlingsSlag flat under Fonds (no --parse-codes)."""
+    """Import all HandlingsSlag as Handlingsslag directly under Arkiv (no --parse-codes)."""
     for hs_el in hs_grupp.findall('HandlingsSlag'):
-        serie = _build_handlingsslag_node(
+        hs_node = _build_handlingsslag_node(
             hs_el, fonds_node, institution_id, ht, strukt_map,
-            db, log, system_user_id, level_name='Series'
+            db, log, system_user_id, level_name=ht.level(ROLE_HANDLINGSSLAG)
         )
         stats['series_created'] += 1
         for vol_idx, fe_el in enumerate(
             hs_el.findall('.//ForvenhRelGrupp/FörvaringsenhetRel'), start=1
         ):
-            _import_forvenhrel(fe_el, serie, institution_id, ht, db, log, vol_idx, system_user_id)
+            _import_forvenhrel(fe_el, hs_node, institution_id, ht, db, log, vol_idx, system_user_id)
             stats['volumes_created'] += 1
 
 
-def _import_handlingsslag_parsed(hs_grupp, fonds_node, institution_id, ht, levels,
+def _import_handlingsslag_parsed(hs_grupp, fonds_node, institution_id, ht,
                                   strukt_map, db, log, system_user_id, stats):
     """
     Import HandlingsSlag building a tree from HS_Struktur dot-notation (--parse-codes).
 
-    HS_Struktur '1'   -> Series under Fonds
-    HS_Struktur '1.5' -> Sub-series under the '1' Series node
+    HS_Struktur '1'     -> Handlingsslag            under Arkiv
+    HS_Struktur '1.1'   -> Underhandlingsslag       under '1'
+    HS_Struktur '1.1.1' -> Under-underhandlingsslag under '1.1'
+
+    A handlingsslag is placed under its nearest ancestor present in the export.
+    Deeper than three levels it is placed beside its parent, since a level
+    cannot be a child of itself.
     """
     hs_list = hs_grupp.findall('HandlingsSlag')
-    struktur_nodes: dict[str, object] = {}
+    struktur_nodes: dict[str, tuple[object, int]] = {}
 
     def _sort_key(el):
         s = _txt(el, 'HS_Struktur', '')
@@ -1137,27 +1436,28 @@ def _import_handlingsslag_parsed(hs_grupp, fonds_node, institution_id, ht, level
 
     for hs_el in sorted(hs_list, key=_sort_key):
         struktur = _txt(hs_el, 'HS_Struktur', '').strip()
+        parts = struktur.split('.') if struktur else []
 
-        if '.' in struktur:
-            parent_struktur = struktur.rsplit('.', 1)[0]
-            if parent_struktur in struktur_nodes:
-                parent_node = struktur_nodes[parent_struktur]
-                level_name  = 'Sub-series'
-            else:
-                parent_node = fonds_node
-                level_name  = 'Series'
-        else:
-            parent_node = fonds_node
-            level_name  = 'Series'
+        parent_node, parent_depth = fonds_node, 0
+        for i in range(len(parts) - 1, 0, -1):
+            entry = struktur_nodes.get('.'.join(parts[:i]))
+            if entry and entry[1] < len(HS_ROLES):
+                parent_node, parent_depth = entry
+                break
 
+        if len(parts) > len(HS_ROLES):
+            log(f'      WARNING: handlingsslag {struktur} is deeper than {len(HS_ROLES)} levels '
+                f'— placed as {ht.level(HS_ROLES[parent_depth])}')
+
+        depth = parent_depth + 1
         node = _build_handlingsslag_node(
             hs_el, parent_node, institution_id, ht, strukt_map,
-            db, log, system_user_id, level_name=level_name
+            db, log, system_user_id, level_name=ht.level(HS_ROLES[depth - 1])
         )
         stats['series_created'] += 1
 
         if struktur:
-            struktur_nodes[struktur] = node
+            struktur_nodes[struktur] = (node, depth)
 
         for vol_idx, fe_el in enumerate(
             hs_el.findall('.//ForvenhRelGrupp/FörvaringsenhetRel'), start=1
@@ -1168,7 +1468,7 @@ def _import_handlingsslag_parsed(hs_grupp, fonds_node, institution_id, ht, level
 
 def _import_forvenhrel(el, serie_node, institution_id: int, ht, db, log,
                         vol_idx: int, system_user_id=None) -> object:
-    """Create a Volume node from <FörvaringsenhetRel> (verksamhetsbaserad arkivredovisning)."""
+    """Create a Förvaringsenhet node from <FörvaringsenhetRel> (verksamhetsbaserad arkivredovisning)."""
     from app.models.node import Node
 
     beteckning = _txt(el, 'ForvenhRel_Beteckning') or str(vol_idx)
@@ -1180,7 +1480,9 @@ def _import_forvenhrel(el, serie_node, institution_id: int, ht, db, log,
     sekretess  = _txt(el, 'ForvenhRel_Sekretess', '0')
     gallr_ar   = _txt(el, 'ForvenhRel_GallrasAr') or None
     gallr_txt  = _txt(el, 'ForvenhRel_GallrasText') or None
-    forvtyp    = _txt_any(el, 'ForvenhRel_FörvaringsenhetTyp', 'ForvenhRel_ForvaringsenhetTyp') or None
+    forvtyp, forvtyp_raw = _va_storage_unit_type(_txt_any(
+        el, 'ForvenhRel_FörvaringsenhetTyp', 'ForvenhRel_ForvaringsenhetTyp',
+    ))
 
     title     = f'Vol. {beteckning}'
     ref_base  = beteckning if beteckning != '-' else str(vol_idx)
@@ -1191,7 +1493,7 @@ def _import_forvenhrel(el, serie_node, institution_id: int, ht, db, log,
         parent_id=serie_node.id,
         local_ref=local_ref,
         title=title,
-        level_of_description='Volume',
+        level_of_description=ht.level(ROLE_FORVARINGSENHET),
         hierarchy_type_id=ht.id,
         date_start=_year_to_date(date_from),
         date_end=_year_to_date(date_to, end=True),
@@ -1212,8 +1514,9 @@ def _import_forvenhrel(el, serie_node, institution_id: int, ht, db, log,
     if anmerkn and anmerkn != anm:
         _va_add_note(node.id, 'general', anmerkn, db, system_user_id)
     _va_add_note(node.id, 'appraisal', gallr_txt, db, system_user_id)
+    _note_unknown_storage_unit_type(node.id, forvtyp_raw, forvtyp, db, log, system_user_id)
 
-    log(f'        Volume: {node.ref_code} -- {title}')
+    log(f'        {node.level_of_description}: {node.ref_code} -- {title}')
     return node
 
 
@@ -1251,7 +1554,7 @@ def _detect_schema(arkiv_el) -> str:
 
 
 def _stream_import(filepath: str, institution_id: int, force_agents: bool,
-                   dry_run: bool, batch_size: int, parse_codes: bool, db, log) -> dict:
+                   dry_run: bool, batch_size: int, parse_codes: bool, target: str, db, log) -> dict:
     stats = {
         'agents_created': 0, 'agents_skipped': 0,
         'name_forms_created': 0,
@@ -1261,7 +1564,14 @@ def _stream_import(filepath: str, institution_id: int, force_agents: bool,
         'errors': [],
     }
 
-    ht, levels = _ensure_va_hierarchy(institution_id, db, log, parse_codes=parse_codes)
+    hierarchies: dict[str, VATarget] = {}
+    templates: dict[str, object] = {}
+
+    def get_hierarchy(schema_key: str) -> VATarget:
+        spec = TARGET_SPECS[target][schema_key]
+        if spec['name'] not in hierarchies:
+            hierarchies[spec['name']] = _ensure_va_hierarchy(institution_id, spec, db, log, templates)
+        return hierarchies[spec['name']]
 
     from lxml import etree as lxmletree
 
@@ -1295,13 +1605,13 @@ def _stream_import(filepath: str, institution_id: int, force_agents: bool,
                         if not dry_run:
                             _process_arkivbildare(
                                 current_arkivbildare, institution_id,
-                                force_agents, ht, levels, parse_codes, db, log, stats
+                                force_agents, get_hierarchy, parse_codes, db, log, stats
                             )
                             if arkivbildare_count % batch_size == 0:
                                 db.session.flush()
                                 log(f'  [flushed at {arkivbildare_count}]')
                         else:
-                            _dry_run_arkivbildare(current_arkivbildare, log, stats)
+                            _dry_run_arkivbildare(current_arkivbildare, target, log, stats)
 
                     except Exception as e:
                         name = _txt(current_arkivbildare, 'Arkivb_Namn', '?')
@@ -1310,6 +1620,8 @@ def _stream_import(filepath: str, institution_id: int, force_agents: bool,
                         log(f'  ERROR: {msg}')
                         if not dry_run:
                             db.session.rollback()
+                            hierarchies.clear()
+                            templates.clear()
 
                     current_arkivbildare = None
                     el.clear()
@@ -1317,7 +1629,7 @@ def _stream_import(filepath: str, institution_id: int, force_agents: bool,
     return stats
 
 
-def _process_arkivbildare(el, institution_id, force_agents, ht, levels, parse_codes, db, log, stats):
+def _process_arkivbildare(el, institution_id, force_agents, get_hierarchy, parse_codes, db, log, stats):
     system_user_id = _get_system_user_id(institution_id, db)
     agent, created, name_forms_added = _import_agent(el, institution_id, force_agents, db, log)
     if created:
@@ -1327,11 +1639,12 @@ def _process_arkivbildare(el, institution_id, force_agents, ht, levels, parse_co
     stats['name_forms_created'] += name_forms_added
 
     for arkiv_el in el.findall('.//Arkiv'):
-        fonds = _import_arkiv(arkiv_el, agent, institution_id, ht, levels, db, log, system_user_id)
+        schema = _detect_schema(arkiv_el)
+        ht = get_hierarchy(schema)
+
+        fonds = _import_arkiv(arkiv_el, agent, institution_id, ht, db, log, system_user_id)
         stats['fonds_created'] += 1
         _link_agent_to_node(agent, fonds, institution_id, db)
-
-        schema = _detect_schema(arkiv_el)
 
         if schema == 'klass':
             strukt_map = _import_klass_strukt_tree(
@@ -1341,29 +1654,15 @@ def _process_arkivbildare(el, institution_id, force_agents, ht, levels, parse_co
 
             hs_grupp = arkiv_el.find('HandlingsslagGrupp')
             if hs_grupp is not None:
-                if parse_codes:
-                    _import_handlingsslag_parsed(
-                        hs_grupp, fonds, institution_id, ht, levels,
-                        strukt_map, db, log, system_user_id, stats
-                    )
-                else:
-                    _import_handlingsslag_flat(
-                        hs_grupp, fonds, institution_id, ht, levels,
-                        strukt_map, db, log, system_user_id, stats
-                    )
-
+                importer = _import_handlingsslag_parsed if parse_codes else _import_handlingsslag_flat
+                importer(hs_grupp, fonds, institution_id, ht, strukt_map,
+                         db, log, system_user_id, stats)
         else:
-            if parse_codes:
-                _import_series_parsed(
-                    arkiv_el, fonds, institution_id, ht, levels, db, log, system_user_id, stats
-                )
-            else:
-                _import_series_flat(
-                    arkiv_el, fonds, institution_id, ht, levels, db, log, system_user_id, stats
-                )
+            importer = _import_series_parsed if parse_codes else _import_series_flat
+            importer(arkiv_el, fonds, institution_id, ht, db, log, system_user_id, stats)
 
 
-def _dry_run_arkivbildare(el, log, stats):
+def _dry_run_arkivbildare(el, target, log, stats):
     name = _txt(el, 'Arkivb_Namn', '?')
     log(f'  Would import agent: {name}')
     stats['agents_created'] += 1
@@ -1371,20 +1670,36 @@ def _dry_run_arkivbildare(el, log, stats):
         log(f'    Would add name form (tidigare namn): {alt_name}')
         stats['name_forms_created'] += 1
     for arkiv_el in el.findall('.//Arkiv'):
-        log(f'    Would import fonds: {_txt(arkiv_el, "Arkiv_Namn", "?")}')
-        stats['fonds_created'] += 1
         schema = _detect_schema(arkiv_el)
+        log(f'    Would import arkiv into "{TARGET_SPECS[target][schema]["name"]}": '
+            f'{_txt(arkiv_el, "Arkiv_Namn", "?")}')
+        stats['fonds_created'] += 1
         if schema == 'klass':
             stats['classifications_created'] += len(arkiv_el.findall('.//KlassStrukt'))
             hs_grupp = arkiv_el.find('HandlingsslagGrupp')
             if hs_grupp is not None:
                 for hs_el in hs_grupp.findall('HandlingsSlag'):
                     stats['series_created'] += 1
-                    stats['volumes_created'] += len(hs_el.findall('.//ForvenhRelGrupp/FörvaringsenhetRel'))
+                    for fe_el in hs_el.findall('.//ForvenhRelGrupp/FörvaringsenhetRel'):
+                        stats['volumes_created'] += 1
+                        _dry_run_storage_unit_type(_txt_any(
+                            fe_el, 'ForvenhRel_FörvaringsenhetTyp', 'ForvenhRel_ForvaringsenhetTyp',
+                        ), log)
         else:
             for serie_el in arkiv_el.findall('.//SerieAA'):
                 stats['series_created'] += 1
-                stats['volumes_created'] += len(serie_el.findall('.//Volym'))
+                for volym_el in serie_el.findall('.//Volym'):
+                    stats['volumes_created'] += 1
+                    _dry_run_storage_unit_type(_txt_any(
+                        volym_el, 'Volyml_FörvaringsenhetTyp', 'Volyml_ForvaringsenhetTyp',
+                        'Volym_FörvaringsenhetTyp', 'Volym_ForvaringsenhetTyp',
+                    ), log)
+
+
+def _dry_run_storage_unit_type(raw: str, log) -> None:
+    mapped, raw = _va_storage_unit_type(raw)
+    if raw:
+        log(f'      Förvaringsenhetstyp: "{raw}" -> {mapped or "(okänd, sparas som anteckning)"}')
 
 
 
@@ -1402,12 +1717,16 @@ def register_visual_arkiv_import(app):
                   help='Flush session every N Arkivbildare (default 50)')
     @click.option('--verbose', is_flag=True, default=False,
                   help='Print every node as it is created')
+    @click.option('--target', type=click.Choice([TARGET_VA, TARGET_ISAD]), default=TARGET_VA,
+                  show_default=True,
+                  help='va: Visual Arkiv – AAS / – VBA hierarchies. '
+                       'isad: the institution\'s ISAD(G) hierarchy (Fonds/Series/…/Volume).')
     @click.option('--parse-codes', is_flag=True, default=False,
                   help='Build hierarchical trees from codes. '
-                       'AA: Y -> Series, Y+Z -> Sub-series, Y+Z+A -> Sub-sub-series. '
-                       'Klass: HS_Struktur dot-notation (1.5 becomes child of 1).')
+                       'AAS: Y+Z becomes a child of Y, Y+Z+A a child of Y+Z. '
+                       'VBA: HS_Struktur dot-notation (1.5 becomes a child of 1).')
     def import_visual_arkiv(institution_id, filepath, force_agents, dry_run,
-                             batch_size, verbose, parse_codes):
+                             batch_size, verbose, target, parse_codes):
         """Import a Visual Arkiv 7 XML export into Kurbits."""
         from app.extensions import db
         from app.models import Institution
@@ -1422,11 +1741,14 @@ def register_visual_arkiv_import(app):
         click.echo(f'  File        : {filepath}')
         click.echo(f'  Dry run     : {dry_run}')
         click.echo(f'  Force agents: {force_agents}')
+        click.echo(f'  Target      : {target}')
         click.echo(f'  Parse codes : {parse_codes}')
         click.echo()
 
         def log(msg):
-            if verbose or msg.startswith('\n') or 'ERROR' in msg or 'Created' in msg or 'Fonds' in msg:
+            if verbose or msg.startswith('\n') or any(
+                key in msg for key in ('ERROR', 'WARNING', 'Created', 'Arkiv:', 'Fonds:')
+            ):
                 click.echo(msg)
 
         try:
@@ -1437,6 +1759,7 @@ def register_visual_arkiv_import(app):
                 dry_run=dry_run,
                 batch_size=batch_size,
                 parse_codes=parse_codes,
+                target=target,
                 db=db,
                 log=log,
             )
@@ -1459,10 +1782,10 @@ def register_visual_arkiv_import(app):
         click.echo(f'  Agents created          : {stats["agents_created"]}')
         click.echo(f'  Agents skipped          : {stats["agents_skipped"]}')
         click.echo(f'  Name forms created      : {stats["name_forms_created"]}')
-        click.echo(f'  Fonds created           : {stats["fonds_created"]}')
+        click.echo(f'  Arkiv created           : {stats["fonds_created"]}')
         click.echo(f'  Classifications created : {stats["classifications_created"]}')
-        click.echo(f'  Series created          : {stats["series_created"]}')
-        click.echo(f'  Volumes created         : {stats["volumes_created"]}')
+        click.echo(f'  Serier/handlingsslag    : {stats["series_created"]}')
+        click.echo(f'  Volymer/förv.enheter    : {stats["volumes_created"]}')
         if stats['errors']:
             click.echo(f'\n  Errors ({len(stats["errors"])}):')
             for err in stats['errors']:
