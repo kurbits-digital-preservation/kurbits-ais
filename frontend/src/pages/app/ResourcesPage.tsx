@@ -8,7 +8,7 @@ import {
   Calendar, Globe, Archive, RotateCcw,
   Paperclip, StickyNote, History, Link,
   Download, Upload, X, AlertCircle, MoveRight, Zap, MapPin, Tag, Link2, Check, Flag, Search,
-  CheckSquare, Square, Quote
+  CheckSquare, Square, Quote, BarChart3
 } from 'lucide-react'
 import { nodesApi, exportApi, oaiApi, hierarchyApi, eadApi } from '@/api'
 import NodeTree from '@/components/tree/NodeTree'
@@ -33,6 +33,7 @@ import { Layers, Copy, Fingerprint } from 'lucide-react'
 import BookmarkButton from '@/components/layout/BookmarkButton'
 import OcrButton from '@/components/node/OcrButton'
 import { useTranslation } from 'react-i18next'
+import NodeOverviewTab from '@/components/node/NodeOverviewTab'
 
 // ─── Placeholder for a node selected by id before it has loaded ──────
 
@@ -745,7 +746,7 @@ function NodeDetailPanel({
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const [activeTab, setActiveTab] = useState<'details' | 'relations' | 'locations' | 'classifications' | 'places' | 'tags' | 'flags' | 'accessions' | 'notes' | 'attachments' | 'history' | 'representations' | 'identifiers'>('details')
+  const [activeTab, setActiveTab] = useState<'details' | 'overview' | 'relations' | 'locations' | 'classifications' | 'places' | 'tags' | 'flags' | 'accessions' | 'notes' | 'attachments' | 'history' | 'representations' | 'identifiers'>('details')
   const [showMove, setShowMove] = useState(false)
 
   const { data, isLoading } = useQuery({
@@ -869,6 +870,7 @@ function NodeDetailPanel({
       <div className={styles.tabs}>
         {([
           { key: 'details',         icon: <FileText size={13} />,    label: t('resources.tabs.details') },
+          { key: 'overview',        icon: <BarChart3 size={13} />,   label: t('resources.tabs.overview') },
           { key: 'relations',       icon: <Link size={13} />,        label: t('resources.tabs.relations'),       count: counts?.relations },
           { key: 'identifiers',     icon: <Fingerprint size={13} />, label: t('resources.tabs.identifiers'),     count: counts?.identifiers },
           { key: 'locations',       icon: <MapPin size={13} />,      label: t('resources.tabs.locations') },
@@ -913,6 +915,7 @@ function NodeDetailPanel({
       )}
       <div className={styles.detailContent}>
         {activeTab === 'details'         && <DetailsTab node={data} onSelectChild={onSelectChild} />}
+        {activeTab === 'overview'        && <NodeOverviewTab nodeId={nodeId} />}
         {activeTab === 'relations'       && <NodeRelationsTab nodeId={nodeId} />}
         {activeTab === 'identifiers'     && <NodeIdentifiersTab nodeId={nodeId} />}
         {activeTab === 'locations'       && <NodeLocationsTab nodeId={nodeId} />}

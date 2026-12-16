@@ -115,6 +115,7 @@
     "deleteFailed": "Borttagning misslyckades",
     "tabs": {
       "details": "Detaljer",
+      "overview": "Översikt",
       "relations": "Relationer",
       "identifiers": "Identifierare",
       "locations": "Förvaring",
@@ -290,6 +291,34 @@
       "filterPlaceholder": "Filtrera…",
       "noResultsFor": "Inga resultat för \"{{search}}\"",
       "noChildren": "Inga direkt underordnade poster."
+    },
+    "overview": {
+      "noDescendants": "Inga underliggande poster.",
+      "descendants": "Poster under",
+      "directChildren": "Direkt under",
+      "dateRange": "Tidsomfång",
+      "levels": "Innehåll per nivå",
+      "level": "Nivå",
+      "direct": "Direkt under",
+      "total": "Totalt",
+      "statusAndAccess": "Beskrivning och åtkomst",
+      "descriptionStatus": "Beskrivningsstatus",
+      "accessStatus": "Åtkomst",
+      "portal": "Portal",
+      "published": "I portalen",
+      "placement": "Förvaring",
+      "nothingPlaceable": "Inga nivåer under denna post kan placeras i förvaring.",
+      "placeableUnits_one": "{{count}} placeringsbar enhet",
+      "placeableUnits_other": "{{count}} placeringsbara enheter",
+      "inStorage": "I förvaring",
+      "checkedOut": "Utcheckade",
+      "unplaced": "Saknar plats",
+      "digitization": "Digitalisering",
+      "objectUnits_one": "{{count}} objekt",
+      "objectUnits_other": "{{count}} objekt",
+      "withRepresentations": "Med representation",
+      "nodesWithRepresentations": "Poster med representationer",
+      "files": "Filer"
     },
     "details": {
       "noFieldsYet": "Inga beskrivningsfält ifyllda ännu.",
@@ -536,7 +565,7 @@
       "secretPlaceholderNew": "Delad HMAC-hemlighet",
       "secretHint": "Generera en stark slumpmässig sträng och klistra in samma värde i portalens konfiguration",
       "testConnection": "Testa anslutning",
-      "bulkResync": "Massomsynkronisera",
+      "bulkResync": "Synkronisera alla igen",
       "requestFailed": "Förfrågan misslyckades",
       "syncQueued": "Köade {{queued}} av {{total}} publicerade poster för synkronisering.",
       "syncFailed": "Synkronisering misslyckades — kontrollera portalkonfigurationen.",
@@ -824,7 +853,7 @@
       "jsonInvalid": "Rubriker eller fältmappningar innehåller ogiltig JSON",
       "usedFor": "Används för *",
       "baseUrl": "Bas-URL *",
-      "searchPath": "Söksökväg *",
+      "searchPath": "Sökväg för sökning *",
       "searchPathHint": "använd {query} som platshållare",
       "resultPath": "Resultatsökväg",
       "resultPathHint": "dot-sökväg till arrayen, t.ex. persons eller hits.hit — lämna tomt om svaret redan är en array",
@@ -906,7 +935,7 @@
       "saveConfig": "Spara Whisper-konfiguration"
     },
     "recordsVocab": {
-      "heading": "Poständevärden för ärendehantering",
+      "heading": "Värdelistor för informationshantering",
       "subheading": "Rullgardinsvärden som används vid dokumentation av handlingar producerade av en process.",
       "addValuePlaceholder": "Lägg till värde…",
       "noValuesYet": "Inga värden ännu.",
@@ -939,7 +968,7 @@
         "integrations": "Integrationer",
         "transcription": "Transkribering",
         "identifierSchemes": "Identifierarscheman",
-        "recordsValues": "Poständevärden",
+        "recordsValues": "Värdelistor",
         "labelDesigner": "Etikettdesigner",
         "portal": "Portal",
         "agentFields": "Agentfält"
@@ -1284,7 +1313,7 @@
     }
   },
   "search": {
-    "alsoKnownAs": "Also:",
+    "alsoKnownAs": "Även:",
     "resource": "Resurs",
     "agent": "Agent",
     "dateRange": "Datumintervall",
@@ -1612,6 +1641,16 @@
       "searchInScheme": "Sök i {{scheme}}",
       "openInClassifications": "Öppna i Klassificering",
       "noneAssigned": "Inga klassificeringar tilldelade."
+    },
+    "treeClassifications": {
+      "title": "Klassificeringar i trädet",
+      "hint": "Klassificeringar som används på denna post och allt under den, per klassificeringsstruktur och version.",
+      "none": "Inget i trädet är klassificerat.",
+      "classificationsCount_one": "{{count}} klassificering",
+      "classificationsCount_other": "{{count}} klassificeringar",
+      "nodesCount_one": "{{count}} post",
+      "nodesCount_other": "{{count}} poster",
+      "showMore": "Visa fler ({{shown}} av {{total}})"
     },
     "related": {
       "title": "Relaterade resurser",

@@ -185,6 +185,8 @@ export const nodesApi = {
       `/nodes/${nodeId}/attachments/${attachmentId}/transcribe`,
       { model_size: modelSize }
     ),
+  overview: (nodeId: number) =>
+    api.get<{ status: string; data: any }>(`/nodes/${nodeId}/overview`),
 }
 
 // ─── Agents ──────────────────────────────────────────────────────────
@@ -496,6 +498,19 @@ export const nodeRelationsApi = {
     api.post(`/nodes/${nodeId}/relations`, { target_id, relation_type }),
   removeRelation: (nodeId: number, targetId: number) =>
     api.delete(`/nodes/${nodeId}/relations/${targetId}`),
+
+    // For Overview
+      getTreeClassificationSchemes: (nodeId: number) =>
+    api.get<{ status: string; data: any[] }>(`/nodes/${nodeId}/tree-classifications`),
+
+  getTreeClassifications: (nodeId: number, rootId: number) =>
+    api.get<{ status: string; data: any[] }>(`/nodes/${nodeId}/tree-classifications/${rootId}`),
+
+  getTreeClassificationNodes: (nodeId: number, classificationId: number, page = 1, perPage = 25) =>
+    api.get<{ status: string; data: any[]; meta: { page: number; total: number; pages: number } }>(
+      `/nodes/${nodeId}/tree-classifications/classification/${classificationId}/nodes`,
+      { params: { page, per_page: perPage } },
+    ),
 }
 
 // ─── Institution admin ────────────────────────────────────────────────
