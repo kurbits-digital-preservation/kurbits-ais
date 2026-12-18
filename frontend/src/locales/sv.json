@@ -437,6 +437,7 @@
   "printLabels": {
     "formats": {
       "standard_90x45": "Standard arkivetikett (12/ark, 90×45 mm)",
+      "standard_90x45_portrait": "Standard arkivetikett, stående (12/ark, 45×90 mm)",
       "avery_l7163": "Avery L7163 (14/ark, 99×38 mm)",
       "avery_l7160": "Avery L7160 (21/ark, 64×38 mm)",
       "box_portrait_70x100": "Arkivbox (6/ark, 70×100 mm)",

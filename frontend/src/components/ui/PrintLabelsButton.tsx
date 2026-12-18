@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next'
 
 const FORMAT_KEYS = [
   'standard_90x45',
+  'standard_90x45_portrait',
   'avery_l7163',
   'avery_l7160',
   'box_portrait_70x100',
