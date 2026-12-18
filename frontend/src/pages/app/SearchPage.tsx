@@ -8,19 +8,24 @@ import {
 } from 'lucide-react'
 import { searchApi, hierarchyApi, savedSearchesApi } from '@/api'
 import { Spinner } from '@/components/ui'
+import ResizablePanels from '@/components/ui/ResizablePanels'
+import NodeStatusBadges from '@/components/node/NodeStatusBadges'
 import styles from './SearchPage.module.css'
 import SearchFacets from './SearchFacets'
 import FileFilters from './FileFilters'
 import FileResults from './FileResults'
 import { useTranslation } from 'react-i18next'
+
 // ─── Constants ────────────────────────────────────────────────────────
 
 const AGENT_ICONS: Record<string, typeof User> = {
   person: User, organization: Building2, family: UsersRound, software: Bot,
 }
-const NODE_STATUSES = ['draft', 'published', 'restricted']
-const AGENT_TYPES   = ['person', 'organization', 'family', 'software']
-const FILTER_KEYS = ['status', 'level', 'date_from', 'date_to', 'agent_type', 'types', 'classification_id', 'hierarchy_type_id']
+const STATE_FILTER_KEYS = ['description_status', 'access_status', 'portal_published']
+const FILTER_KEYS = [
+  ...STATE_FILTER_KEYS, 'level', 'date_from', 'date_to', 'agent_type', 'types',
+  'classification_id', 'hierarchy_type_id', 'agent_id', 'scope',
+]
 
 // ─── Helpers ──────────────────────────────────────────────────────────
 
@@ -35,7 +40,16 @@ function paramsToObject(params: URLSearchParams): Record<string, string> {
 function summariseParams(params: Record<string, string>, t?: (key: string, opts?: any) => string): string {
   const parts: string[] = []
   if (params.q) parts.push(`"${params.q}"`)
-  if (params.status) parts.push(t ? t(`resources.status.${params.status}`, { defaultValue: params.status }) : params.status)
+  if (params.description_status) {
+    parts.push(t ? t(`resources.descriptionStatus.${params.description_status}`, { defaultValue: params.description_status }) : params.description_status)
+  }
+  if (params.access_status) {
+    parts.push(t ? t(`resources.access.${params.access_status}`, { defaultValue: params.access_status }) : params.access_status)
+  }
+  if (params.portal_published) {
+    const key = params.portal_published === 'true' ? 'resources.portal.published' : 'resources.portal.notPublished'
+    parts.push(t ? t(key) : params.portal_published)
+  }
   if (params.level) parts.push(params.level)
   if (params.date_from || params.date_to) parts.push(`${params.date_from ?? '…'}–${params.date_to ?? '…'}`)
   if (params.agent_type) parts.push(t ? t(`agents.types.${params.agent_type}`, { defaultValue: params.agent_type }) : params.agent_type)
@@ -47,6 +61,7 @@ function summariseParams(params: Record<string, string>, t?: (key: string, opts?
 
 function NodeRow({ item, onClick }: { item: any; onClick: () => void }) {
   const { t } = useTranslation()
+  const hasState = item.description_status === 'draft' || (item.access_status && item.access_status !== 'open')
   return (
     <button className={styles.resultRow} onClick={onClick}>
       <div className={styles.resultIconWrap}><FileText size={15} /></div>
@@ -56,9 +71,9 @@ function NodeRow({ item, onClick }: { item: any; onClick: () => void }) {
           {item.ref_code && <span className={styles.resultRef}>{item.ref_code}</span>}
           {item.ref_code && item.level && <span className={styles.dot}>·</span>}
           {item.level && <span className={styles.resultLevel}>{item.level}</span>}
-          {item.status && item.status !== 'published' && (
+          {hasState && (
             <><span className={styles.dot}>·</span>
-            <span className={styles.statusBadge} data-status={item.status}>{t(`resources.status.${item.status}`, { defaultValue: item.status })}</span></>
+            <NodeStatusBadges node={item} size="xs" /></>
           )}
         </div>
       </div>
@@ -75,6 +90,13 @@ function AgentRow({ item, onClick }: { item: any; onClick: () => void }) {
       <div className={styles.resultIconWrap}><Icon size={15} /></div>
       <div className={styles.resultBody}>
         <div className={styles.resultTitle}>{item.name ?? item.authorized_form}</div>
+        {item.other_names?.length > 0 && (
+          <div className={styles.resultAltNames}>
+            {t('search.alsoKnownAs')} {item.other_names.join(' · ')}
+            {item.other_names_total > item.other_names.length &&
+              ` ${t('agents.nameForms.andMore', { count: item.other_names_total - item.other_names.length })}`}
+          </div>
+        )}
         <div className={styles.resultMeta}>
           <span className={styles.resultLevel}>{t(`agents.types.${item.agent_type}`, { defaultValue: item.agent_type })}</span>
           {item.date_from && (
@@ -253,29 +275,14 @@ export default function SearchPage() {
   const [inputValue, setInputValue] = useState(searchParams.get('q') ?? '')
   const [showFilters, setShowFilters] = useState(false)
 
-  const q       = searchParams.get('q') ?? ''
-  const page    = parseInt(searchParams.get('page') ?? '1')
-  const perPage = 25
+  const q         = searchParams.get('q') ?? ''
+  const page      = parseInt(searchParams.get('page') ?? '1')
+  const perPage   = 25
+  const agentId   = searchParams.get('agent_id') ?? ''
+  const browse    = q.length < 2 && !!agentId
+  const canSearch = q.length >= 2 || browse
 
   useEffect(() => { setInputValue(searchParams.get('q') ?? '') }, [searchParams])
-
-  // ── Hierarchy levels for filter panel ─────────────────────────────
-  const { data: hierarchyTypes } = useQuery({
-    queryKey: ['hierarchy-types-search'],
-    queryFn: () => hierarchyApi.listTypes().then((r: any) => r.data.data as any[]),
-  })
-
-  const { data: allLevels } = useQuery({
-    queryKey: ['all-levels', hierarchyTypes?.map((h: any) => h.id)],
-    queryFn: async () => {
-      if (!hierarchyTypes?.length) return []
-      const results = await Promise.all(
-        hierarchyTypes.map((ht: any) => hierarchyApi.listLevels(ht.id).then((r: any) => r.data.data as any[]))
-      )
-      return [...new Set(results.flat().map((l: any) => l.name))] as string[]
-    },
-    enabled: !!hierarchyTypes?.length,
-  })
 
   // ── Search ────────────────────────────────────────────────────────
   const { data, isFetching } = useQuery({
@@ -287,7 +294,7 @@ export default function SearchPage() {
       }
       return searchApi.search(params).then(r => r.data.data)
     },
-    enabled: q.length >= 2,
+    enabled: canSearch,
     staleTime: 10_000,
   })
 
@@ -313,7 +320,7 @@ export default function SearchPage() {
     next.set('page', '1')
     setSearchParams(next)
     if (params.q) setInputValue(params.q)
-    if (['status', 'level', 'date_from', 'date_to', 'agent_type'].some(k => params[k])) setShowFilters(true)
+    if ([...STATE_FILTER_KEYS, 'level', 'date_from', 'date_to', 'agent_type'].some(k => params[k])) setShowFilters(true)
   }
 
   const hasFilters = FILTER_KEYS.some(k => searchParams.has(k))
@@ -355,97 +362,111 @@ export default function SearchPage() {
 
       <div className={styles.body}>
 
-        {/* ── Sidebar: filters + saved searches ── */}
-        <aside className={styles.sidebar}>
-          {showFilters && (
-            <div className={styles.filterPanel}>
-              <FilterPanel params={searchParams} setParam={setParam} clearParam={clearParam} />
-            </div>
-          )}
-          <SearchFacets
-            facets={data?.facets}
-            params={searchParams}
-            setParam={setParam}
-            clearParam={clearParam}
-          />
-          {searchParams.get('types') === 'files' && (
-            <FileFilters params={searchParams} setParam={setParam} clearParam={clearParam} />
-          )}
-          <SavedSearchesPanel onLoad={handleLoadSaved} />
-
-        </aside>
-
-        {/* ── Search results ── */}
-        <div className={styles.results}>
-          {q.length >= 2 && (
-            <div className={styles.statsBar}>
-              {isFetching ? (
-                <span className={styles.searching}><Spinner size={13} /> {t('search.searching')}</span>
-              ) : data ? (
-                <div className={styles.statsLeft}>
-                  <span className={styles.totalCount}>
-                    {total === 0 ? t('search.noResults') : t('search.resultsCount', { count: total })}
-                    {' '}{t('search.for')} <strong>"{q}"</strong>
-                  </span>
-                  {data.engine && <span className={styles.engineBadge}>{data.engine}</span>}
-                  {data.node_total > 0 && <span className={styles.typeStat}>{t('search.resourcesCount', { count: data.node_total })}</span>}
-                  {data.agent_total > 0 && <span className={styles.typeStat}>{t('search.agentsCount', { count: data.agent_total })}</span>}
-                  {data.file_total > 0 && <span className={styles.typeStat}>{t('search.filesMatchCount', { count: data.file_total })}</span>}
+        {/* ── Sidebar (resizable) + results ── */}
+        <ResizablePanels
+          storageKey="kurbits.search.sidebarWidth"
+          defaultLeftWidth={320}
+          minLeftWidth={240}
+          maxLeftWidth={560}
+          left={
+            <aside className={styles.sidebar}>
+              {showFilters && (
+                <div className={styles.filterPanel}>
+                  <FilterPanel params={searchParams} setParam={setParam} clearParam={clearParam} />
                 </div>
-              ) : null}
+              )}
+              <SearchFacets
+                facets={data?.facets}
+                params={searchParams}
+                setParam={setParam}
+                clearParam={clearParam}
+              />
+              {searchParams.get('types') === 'files' && (
+                <FileFilters params={searchParams} setParam={setParam} clearParam={clearParam} />
+              )}
+              <SavedSearchesPanel onLoad={handleLoadSaved} />
+
+            </aside>
+          }
+          right={
+            <div className={styles.results}>
+              {canSearch && (
+                <div className={styles.statsBar}>
+                  {isFetching ? (
+                    <span className={styles.searching}><Spinner size={13} /> {t('search.searching')}</span>
+                  ) : data ? (
+                    <div className={styles.statsLeft}>
+                      <span className={styles.totalCount}>
+                        {total === 0 ? t('search.noResults') : t('search.resultsCount', { count: total })}
+                        {q && <>{' '}{t('search.for')} <strong>"{q}"</strong></>}
+                      </span>
+                      {data.engine && <span className={styles.engineBadge}>{data.engine}</span>}
+                      {data.node_total > 0 && <span className={styles.typeStat}>{t('search.resourcesCount', { count: data.node_total })}</span>}
+                      {data.agent_total > 0 && <span className={styles.typeStat}>{t('search.agentsCount', { count: data.agent_total })}</span>}
+                      {data.file_total > 0 && <span className={styles.typeStat}>{t('search.filesMatchCount', { count: data.file_total })}</span>}
+                    </div>
+                  ) : null}
+                </div>
+              )}
+
+              {/* Files-also-match hint (textual modes only) */}
+              {searchParams.get('types') !== 'files' && (data?.file_match_hint ?? 0) > 0 && (
+                <button
+                  className={styles.filesHint}
+                  onClick={() => setParam('types', 'files')}
+                >
+                  {t('search.fileHintRecords', { count: data.file_match_hint })}
+                </button>
+              )}
+
+              {!q && !browse && (
+                <div className={styles.emptyState}>
+                  <Search size={40} style={{ opacity: 0.15, marginBottom: 'var(--space-4)' }} />
+                  <p>{t('search.startPrompt')}</p>
+                  <p className={styles.emptyHint}>{t('search.startHint')}</p>
+                </div>
+              )}
+
+              {q.length === 1 && !browse && <div className={styles.emptyState}><p className={styles.emptyHint}>{t('search.typeMoreChars')}</p></div>}
+
+              {canSearch && !isFetching && results.length === 0 && (data?.files?.length ?? 0) === 0 && (
+                <div className={styles.emptyState}>
+                  {q ? (
+                    <>
+                      <p>{t('search.noResultsForPrefix')} <strong>"{q}"</strong></p>
+                      <p className={styles.emptyHint}>{t('search.tryDifferentKeywords')}</p>
+                    </>
+                  ) : (
+                    <p>{t('search.noResults')}</p>
+                  )}
+                </div>
+              )}
+
+              {searchParams.get('types') === 'files' ? (
+                (data?.files?.length ?? 0) > 0 && (
+                  <div className={styles.resultList}>
+                    <FileResults groups={data.files} />
+                  </div>
+                )
+              ) : (
+                results.length > 0 && (
+                  <div className={styles.resultList}>
+                    {results.map((item: any) =>
+                      item.type === 'node'
+                        ? <NodeRow  key={`n${item.id}`} item={item} onClick={() => handleResultClick(item)} />
+                        : <AgentRow key={`a${item.id}`} item={item} onClick={() => handleResultClick(item)} />
+                    )}
+                  </div>
+                )
+              )}
+
+              {pages > 1 && (
+                <Pagination page={page} pages={pages} total={total} perPage={perPage}
+                  onPage={p => { const next = new URLSearchParams(searchParams); next.set('page', String(p)); setSearchParams(next) }} />
+              )}
             </div>
-          )}
-
-          {/* Files-also-match hint (textual modes only) */}
-          {searchParams.get('types') !== 'files' && (data?.file_match_hint ?? 0) > 0 && (
-            <button
-              className={styles.filesHint}
-              onClick={() => setParam('types', 'files')}
-            >
-              {t('search.fileHintRecords', { count: data.file_match_hint })}
-            </button>
-          )}
-
-          {!q && (
-            <div className={styles.emptyState}>
-              <Search size={40} style={{ opacity: 0.15, marginBottom: 'var(--space-4)' }} />
-              <p>{t('search.startPrompt')}</p>
-              <p className={styles.emptyHint}>{t('search.startHint')}</p>
-            </div>
-          )}
-
-          {q.length === 1 && <div className={styles.emptyState}><p className={styles.emptyHint}>{t('search.typeMoreChars')}</p></div>}
-
-          {q.length >= 2 && !isFetching && results.length === 0 && (data?.files?.length ?? 0) === 0 && (
-            <div className={styles.emptyState}>
-              <p>{t('search.noResultsForPrefix')} <strong>"{q}"</strong></p>
-              <p className={styles.emptyHint}>{t('search.tryDifferentKeywords')}</p>
-            </div>
-          )}
-
-          {searchParams.get('types') === 'files' ? (
-            (data?.files?.length ?? 0) > 0 && (
-              <div className={styles.resultList}>
-                <FileResults groups={data.files} />
-              </div>
-            )
-          ) : (
-            results.length > 0 && (
-              <div className={styles.resultList}>
-                {results.map((item: any) =>
-                  item.type === 'node'
-                    ? <NodeRow  key={`n${item.id}`} item={item} onClick={() => handleResultClick(item)} />
-                    : <AgentRow key={`a${item.id}`} item={item} onClick={() => handleResultClick(item)} />
-                )}
-              </div>
-            )
-          )}
-
-          {pages > 1 && (
-            <Pagination page={page} pages={pages} total={total} perPage={perPage}
-              onPage={p => { const next = new URLSearchParams(searchParams); next.set('page', String(p)); setSearchParams(next) }} />
-          )}
-        </div>
+          }
+        />
 
       </div>
     </div>

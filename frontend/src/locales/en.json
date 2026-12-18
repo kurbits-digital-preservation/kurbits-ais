@@ -21,7 +21,15 @@
     "password": "Password",
     "signIn": "Sign in",
     "signingIn": "Signing in…",
-    "error": "Incorrect email or password"
+    "error": "Incorrect email or password",
+    "ssoSignIn": "Sign in with SSO",
+    "ssoHint": "You will be redirected to your organisation's login.",
+    "errors": {
+      "saml_failed": "SSO sign-in failed. Please try again.",
+      "saml_missing_attribute": "The identity provider did not send a username or email. Contact an administrator.",
+      "saml_email_conflict": "This email is already used by another account. Contact an administrator.",
+      "account_disabled": "This account is disabled."
+    }
   },
   "flags": {
     "title": "Flags",
@@ -91,6 +99,15 @@
     "setStatus": "Set {{status}}",
     "copyDirectLink": "Copy direct link ({{ref}})",
     "copiedLinkFor": "Copied link for {{ref}}",
+    "citation": {
+      "button": "Cite this record",
+      "title": "Citation",
+      "chicago": "Chicago (archival)",
+      "apa": "APA",
+      "isad": "ISAD(G) reference",
+      "copy": "Copy",
+      "copied": "Copied"
+    },
     "moveToParent": "Move to different parent",
     "deleteConfirmSimple": "Delete \"{{title}}\"? This cannot be undone.",
     "deleteConfirmWithDescendants_one": "\"{{title}}\" has {{count}} descendant record.\n\nDeleting it will permanently delete this node AND that record ({{total}} records in total). This cannot be undone.\n\nAre you absolutely sure?",
@@ -240,6 +257,23 @@
         "languagePlaceholder": "e.g. Swedish, English",
         "findingAids": "Finding aids",
         "findingAidsPlaceholder": "Reference to any finding aids…"
+      },
+      "recordSource": {
+        "title": "Fetch from source",
+        "searchPlaceholder": "Search…",
+        "noResults": "No matches",
+        "previewError": "Could not fetch the record",
+        "selectAll": "Select all",
+        "field": "Field",
+        "current": "Current",
+        "new": "From source",
+        "empty": "(empty)",
+        "unchanged": "Unchanged",
+        "alreadyAttached": "Already attached",
+        "apply_one": "Apply {{count}} field",
+        "apply_other": "Apply {{count}} fields",
+        "applied": "Applied from {{label}}. Review the form and save.",
+        "pendingTitle": "Identifiers added when you save"
       }
     },
     "accessions": {
@@ -305,6 +339,49 @@
       "noneYet": "No history yet.",
       "revertConfirm": "Revert to this version?",
       "revert": "Revert"
+    },
+    "descriptionStatus": {
+      "draft": "Draft",
+      "final": "Final"
+    },
+    "access": {
+      "open": "Open",
+      "review": "Review before release",
+      "restricted": "Restricted"
+    },
+    "accessShort": {
+      "review": "Review",
+      "restricted": "Restricted"
+    },
+    "portal": {
+      "published": "In portal",
+      "notPublished": "Not in portal",
+      "publishedAt": "Published {{date}}"
+    },
+    "statusPanel": {
+      "description": "Description",
+      "portal": "Portal",
+      "access": "Access",
+      "publish": "Publish",
+      "publishDescendants": "Publish records below",
+      "unpublish": "Unpublish",
+      "includeDescendants": "including records below",
+      "publishNeedsFinal": "Mark the description as final to be able to publish it.",
+      "draftNeedsUnpublish": "Unpublish the record before setting it to draft.",
+      "publishResult": "{{published}} published, {{skipped}} skipped (draft, or parent not published).",
+      "unpublishConfirm": "Remove this record and all records below it from the portal?",
+      "unpublishResult": "{{count}} records removed from the portal.",
+      "editAccess": "Change",
+      "accessBasis": "Legal basis",
+      "accessBasisPlaceholder": "e.g. Chapter 24 Section 8 OSL",
+      "accessUntil": "Applies until",
+      "until": "until {{date}}",
+      "applyToDescendants": "Apply to all records below",
+      "accessUpdated": "{{count}} records updated.",
+      "filesNotPublished": "The description is in the portal, but files are not sent there while access is not open.",
+      "publishWithDescendants": "Publish including records below",
+      "unpublishHint": "Also removes all records below it",
+      "filesNotPublishedShort": "Files are not sent to the portal"
     }
   },
   "bookmark": {
@@ -395,6 +472,12 @@
     "integration": "Vocabulary"
   },
   "admin": {
+    "nameForms": {
+      "title": "Name form types",
+      "desc": "Kinds of alternative names for agents, e.g. abbreviation or former name.",
+      "deleteConfirm": "Delete this name form type?",
+      "saveFailed": "Could not save the name form type"
+    },
     "roles": {
       "admin": "Admin",
       "archivist": "Archivist",
@@ -422,7 +505,13 @@
       "inactive": "inactive",
       "lastLogin": "Last login: {{date}}",
       "removeFromInstitution": "Remove from institution",
-      "removeConfirm": "Remove {{username}} from {{institution}}?"
+      "removeConfirm": "Remove {{username}} from {{institution}}?",
+      "addExistingUser": "Add existing user",
+      "search": "Search users",
+      "searchPlaceholder": "Username or email (at least 3 characters)",
+      "noResults": "No users found.",
+      "addFailed": "Failed to add user",
+      "ssoManaged": "Users must have signed in via SSO once to appear here."
     },
     "settings": {
       "institutionDetails": "Institution details",
@@ -616,7 +705,36 @@
       "levelsCount_one": "{{count}} level",
       "levelsCount_other": "{{count}} levels",
       "selectTypeToManage": "Select a hierarchy type to manage its levels",
-      "selectTypeSubtitle": "Levels define the structure of your archival descriptions"
+      "selectTypeSubtitle": "Levels define the structure of your archival descriptions",
+      "recordSources": {
+        "title": "Record sources",
+        "hint": "Prefill descriptions at this level from external systems. For each field the first source key with a value is used.",
+        "badge_one": "{{count}} source",
+        "badge_other": "{{count}} sources",
+        "noIntegrations": "No sources configured. Add one under Administration → Integrations.",
+        "addSource": "Add source",
+        "selectSource": "Select source…",
+        "removeSource": "Remove source",
+        "fillEmptyOnly": "Fill empty fields only",
+        "fillOverwrite": "Also suggest replacing existing values",
+        "noMappings": "No mappings yet.",
+        "addMapping": "Add mapping",
+        "useSuggested": "Use suggested mapping",
+        "replaceMappingsConfirm": "Replace the current mappings with the plugin's suggestion?",
+        "selectTarget": "Target field…",
+        "coreFields": "Description fields",
+        "levelFields": "Level fields",
+        "identifierGroup": "Identifier",
+        "identifierTarget": "Identifier (added on save)",
+        "schemePlaceholder": "Identifier scheme, e.g. SweCRIS",
+        "addSourceKey": "Source…",
+        "addFallback": "+ fallback…",
+        "or": "or",
+        "moveEarlier": "Try earlier",
+        "incomplete": "Every mapping needs a target and at least one source key, and identifiers need a scheme.",
+        "unsavedFieldsHint": "Only saved level fields can be mapped. Save the field schema first if you just added fields.",
+        "save": "Save sources"
+      }
     },
     "vocab": {
       "clickToEdit": "Click to edit",
@@ -699,7 +817,8 @@
     "integrations": {
       "entityTypes": {
         "agent": "Agent authority lookup",
-        "metadata": "Metadata vocabulary field"
+        "metadata": "Metadata vocabulary field",
+        "source": "Source plugin (prefill descriptions)"
       },
       "mappingHelp": "Map target fields to dot-paths in each result item.\n\nExample for {\"persons\": [{\"name_full\": \"...\", \"acc\": \"...\"}]}:\n{\n  \"name\":        \"name_full\",\n  \"identifier\":  \"acc\",\n  \"description\": \"aff_name_en\"\n}\n\nSupported target fields:\n  name, authorized_form, agent_type,\n  date_from, date_to, description,\n  identifier, website",
       "jsonInvalid": "Headers or field mappings contain invalid JSON",
@@ -712,16 +831,21 @@
       "headersHint": "auth headers, API keys",
       "fieldMappingsJson": "Field mappings (JSON)",
       "fieldMappingsHint": "target field → source dot-path",
-      "builtinSources": "Built-in authority sources",
-      "builtinSourcesDesc": "These are always available in the authority lookup. Disable any that are not relevant to your institution.",
       "enabled": "Enabled",
       "disabled": "Disabled",
       "intro": "Configure external APIs for authority lookups and vocabulary fields. Searches are proxied through the server so credentials stay private.",
       "customIntegrations": "Custom integrations",
-      "customIntegrationsDesc": "Custom APIs searched alongside the built-ins above, or used in vocabulary metadata fields.",
-      "addIntegration": "Add integration",
+      "customIntegrationsDesc": "Lookups are searched alongside the built-ins above or used in vocabulary metadata fields. Sources use an installed plugin to prefill descriptions.",
+      "addIntegration": "Add lookup",
       "noneYet": "No custom integrations configured yet.",
-      "deleteConfirm": "Delete \"{{name}}\"?"
+      "deleteConfirm": "Delete \"{{name}}\"?",
+      "plugins": "Source plugins",
+      "pluginsDesc": "Installed plugins that can prefill descriptions from external systems. Disabled plugins cannot be used by this institution.",
+      "plugin": "Plugin",
+      "pluginNotInstalled": "Plugin not installed",
+      "addSource": "Add source",
+      "noEnabledPlugins": "No source plugins are enabled.",
+      "secretSet": "Saved — leave empty to keep"
     },
     "identifierSchemes": {
       "headersInvalid": "Headers is not valid JSON.",
@@ -739,7 +863,6 @@
       "targetUrlHint": "Built per record and sent as {target_url}. {ref_code} and {node_id} are substituted.",
       "headersJson": "Headers (JSON)",
       "requestBodyTemplate": "Request body template (JSON)",
-      "placeholdersHint": "Placeholders: {node_id} {ref_code} {title} {target_url} {shoulder}.",
       "heading": "Identifier schemes",
       "subheading": "Persistent and external identifier types (ARK, Handle, DOI…) that records can carry.",
       "newScheme": "New scheme",
@@ -751,7 +874,18 @@
       "deleteConfirm": "Delete scheme \"{{name}}\"?",
       "couldNotCreate": "Could not create",
       "couldNotSave": "Could not save",
-      "couldNotDelete": "Could not delete"
+      "couldNotDelete": "Could not delete",
+      "agentTargetUrlTemplate": "Target URL template (agents)",
+      "agentTargetUrlHint": "Built per agent and sent as {target_url}. {agent_id} is substituted.",
+      "autoAssignHeading": "Assign automatically on creation",
+      "autoAssignNodes": "Resources",
+      "autoAssignAgents": "Agents",
+      "autoAssignHint": "New records get an identifier from the generator service, including records from rapid entry and imports. If the service fails, the record is still saved and a warning is shown.",
+      "autoAssignLevels": "Only these levels of description",
+      "autoAssignLevelsHint": "Comma-separated. Leave blank to assign to every level.",
+      "autoResourcesTag": "Auto: resources",
+      "autoAgentsTag": "Auto: agents",
+      "placeholdersHint": "Placeholders: {entity_type} {entity_id} {node_id} {agent_id} {ref_code} {title} {name} {target_url} {shoulder}."
     },
     "whisper": {
       "intro": "Connect to a dedicated Whisper transcription service for audio and video files. Run it on a separate machine — ideally with a GPU — for best performance. The service URL and API key are stored per institution.",
@@ -779,9 +913,18 @@
       "deleteConfirm": "Delete \"{{value}}\"?",
       "couldNotAdd": "Could not add",
       "fields": {
-        "disposal": { "label": "Disposal actions", "hint": "What happens to the records at end of retention." },
-        "security": { "label": "Security classifications", "hint": "Access / confidentiality levels." },
-        "medium": { "label": "Medium / format", "hint": "Physical or digital carrier types." }
+        "disposal": {
+          "label": "Disposal actions",
+          "hint": "What happens to the records at end of retention."
+        },
+        "security": {
+          "label": "Security classifications",
+          "hint": "Access / confidentiality levels."
+        },
+        "medium": {
+          "label": "Medium / format",
+          "hint": "Physical or digital carrier types."
+        }
       }
     },
     "page": {
@@ -798,8 +941,22 @@
         "identifierSchemes": "Identifier schemes",
         "recordsValues": "Records values",
         "labelDesigner": "Label designer",
-        "portal": "Portal"
+        "portal": "Portal",
+        "agentFields": "Agent fields"
       }
+    },
+    "agentFields": {
+      "intro": "Custom metadata fields for each agent type. The fields are shown in the agent form and on the agent details, in addition to the built-in fields.",
+      "save": "Save fields",
+      "sourcesTitle": "Sources",
+      "sourcesHint": "Prefill agents of this type from external systems. For each field the first source key with a value is used. Name forms combine all selected source keys.",
+      "noSourceIntegrations": "No sources for this agent type. Add a source with a plugin that supports agents under Administration → Integrations.",
+      "agentFieldsGroup": "Agent fields",
+      "nameFormGroup": "Name form",
+      "nameFormTarget": "Name forms (added on save)",
+      "nameFormTypePlaceholder": "Name form type, e.g. Alternative name",
+      "incomplete": "Every mapping needs a target and at least one source key. Identifiers need a scheme and name forms a name form type.",
+      "saveSources": "Save sources"
     }
   },
   "acquisitions": {
@@ -1127,6 +1284,7 @@
     }
   },
   "search": {
+    "alsoKnownAs": "Även:",
     "resource": "Resource",
     "agent": "Agent",
     "dateRange": "Date range",
@@ -1169,7 +1327,18 @@
       "classification": "Classification",
       "hierarchy": "Hierarchy",
       "level": "Level",
-      "clear": "clear"
+      "scope": "Search in",
+      "scopeAll": "Everything",
+      "scopeDescription": "Description",
+      "scopeNotes": "Notes",
+      "scopeAttachments": "Attachment text",
+      "clear": "clear",
+      "agent": "Agent",
+      "agentPlaceholder": "Find agent…",
+      "agentNoMatch": "No matching agents",
+      "descriptionStatus": "Description status",
+      "accessStatus": "Access",
+      "portal": "Portal"
     },
     "fileFilters": {
       "title": "File filters",
@@ -1189,6 +1358,20 @@
     }
   },
   "agents": {
+    "nameForms": {
+      "title": "Name forms",
+      "add": "Add name form",
+      "type": "Type",
+      "selectType": "Select type…",
+      "noTypesHint": "No name form types yet. Add them under Administration → Vocabularies.",
+      "name": "Name",
+      "dateFrom": "Used from",
+      "dateTo": "Used to",
+      "noneYet": "No alternative name forms yet.",
+      "deleteConfirm": "Delete the name form \"{{name}}\"?",
+      "saveFailed": "Could not save the name form",
+      "andMore": "and {{count}} more"
+    },
     "list": {
       "noneFound": "No agents found.",
       "countLabel_one": "{{count}} agent",
@@ -1218,7 +1401,13 @@
       "description": "Description / biography",
       "descriptionPlaceholder": "Biographical or organizational history…",
       "newAgent": "New agent",
-      "editAgent": "Edit: {{name}}"
+      "editAgent": "Edit: {{name}}",
+      "typeSpecificFields": "Fields for {{type}}",
+      "source": {
+        "pendingTitle": "Identifiers and name forms added when you save",
+        "nameCount_one": "{{count}} name",
+        "nameCount_other": "{{count}} names"
+      }
     },
     "details": {
       "authorizedForm": "Authorized form",
@@ -1280,6 +1469,30 @@
     },
     "emptyState": {
       "title": "Select an agent to view details"
+    },
+    "wikidata": {
+      "button": "Export to Wikidata",
+      "title": "Export to Wikidata (QuickStatements)",
+      "intro": "The commands below add the information to Wikidata. They are run in QuickStatements with your own Wikidata account, and you can review every statement before running them. Nothing is changed in Wikidata until you do.",
+      "createMissing": "Create new Wikidata items for agents without a Wikidata ID",
+      "includeArchivesAt": "Add \"archives at\" (P485) for agents that are creators of records",
+      "includeAliases": "Add name forms as aliases",
+      "missingInstitutionQid": "The institution’s Wikidata ID is not set in the Wikidata source, so \"archives at\" cannot be added.",
+      "missingReferenceTemplate": "No portal URL template is set in the Wikidata source, so the statements get no reference.",
+      "action": {
+        "create": "New item",
+        "update": "Update",
+        "skip": "Skipped"
+      },
+      "statements_one": "{{count}} statement",
+      "statements_other": "{{count}} statements",
+      "noCommands": "There is nothing to export with the selected options.",
+      "copy": "Copy commands",
+      "copied": "Copied",
+      "openQuickStatements": "Open QuickStatements",
+      "howTo": "In QuickStatements: log in, choose New batch, paste the commands, then Import V1 commands and Run.",
+      "includeRelations": "Add relations to other agents that have a Wikidata ID",
+      "missingRelationProperties": "No relation types are linked to Wikidata properties in the Wikidata source, so no relations are exported."
     }
   },
   "ocr": {
@@ -1358,7 +1571,8 @@
       "selectPlaceholder": "Select…",
       "searchPlaceholder": "Search…",
       "noResults": "No results",
-      "typeToSearch": "Type to search"
+      "typeToSearch": "Type to search",
+      "openInResources": "Open related resource"
     },
     "agents": {
       "title": "Agents",
@@ -1432,6 +1646,9 @@
     "edit": "Edit",
     "add": "Add",
     "close": "Close",
-    "loading": "Loading…"
+    "loading": "Loading…",
+    "savedWithWarnings_one": "Saved, with 1 warning:",
+    "savedWithWarnings_other": "Saved, with {{count}} warnings:",
+    "moreWarnings": "…and {{count}} more."
   }
 }

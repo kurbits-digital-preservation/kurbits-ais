@@ -1,13 +1,14 @@
 import { useState } from 'react'
+import type { ReactNode } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useLocation, useSearchParams, useNavigate } from 'react-router-dom'
 import { useEffect } from 'react'
 import {
   Plus, Edit2, Trash2, ChevronRight, FileText,
-  Calendar, Globe, Lock, Archive, RotateCcw,
+  Calendar, Globe, Archive, RotateCcw,
   Paperclip, StickyNote, History, Link,
-  Download, Upload, X, Save, AlertCircle, MoveRight, Zap, MapPin, Tag, Link2, Check, Flag, Search, RefreshCw,
-  CheckSquare, Square
+  Download, Upload, X, AlertCircle, MoveRight, Zap, MapPin, Tag, Link2, Check, Flag, Search,
+  CheckSquare, Square, Quote
 } from 'lucide-react'
 import { nodesApi, exportApi, oaiApi, hierarchyApi, eadApi } from '@/api'
 import NodeTree from '@/components/tree/NodeTree'
@@ -22,7 +23,9 @@ import { acquisitionsApi } from '@/api'
 import TagsPanel from '@/components/geo/TagsPanel'
 import MoveNodeDialog from '@/components/node/MoveNodeDialog'
 import RapidEntryModal from '@/components/node/RapidEntryModal'
-import type { NodeStub, NodeDetail, NodeStatus } from '@/types'
+import NodeStatusPanel from '@/components/node/NodeStatusPanel'
+import NodeStatusBadges from '@/components/node/NodeStatusBadges'
+import type { NodeStub, NodeDetail } from '@/types'
 import styles from './ResourcesPage.module.css'
 import RepresentationsTab from '@/components/node/RepresentationsTab'
 import NodeIdentifiersTab from '@/components/node/NodeIdentifiersTab'
@@ -31,27 +34,14 @@ import BookmarkButton from '@/components/layout/BookmarkButton'
 import OcrButton from '@/components/node/OcrButton'
 import { useTranslation } from 'react-i18next'
 
-// ─── Status badge ─────────────────────────────────────────────────────
+// ─── Placeholder for a node selected by id before it has loaded ──────
 
-const STATUS_ICONS: Record<NodeStatus, typeof Globe> = {
-  draft: Archive, published: Globe, restricted: Lock,
-}
-
-const STATUS_TRANSITIONS: Record<NodeStatus, NodeStatus[]> = {
-  draft: ['published', 'restricted'],
-  published: ['draft', 'restricted'],
-  restricted: ['draft', 'published'],
-}
-
-function StatusBadge({ status }: { status: NodeStatus }) {
-  const { t } = useTranslation()
-  const Icon = STATUS_ICONS[status]
-  return (
-    <span className={`badge badge-${status}`}>
-      <Icon size={10} />
-      {t(`resources.status.${status}`)}
-    </span>
-  )
+function placeholderNode(id: number): NodeStub {
+  return {
+    id, title: '', ref_code: '', local_ref: '', level_of_description: '',
+    description_status: 'draft', access_status: 'open', portal_published: false,
+    date_start: null, date_end: null, has_children: false, parent_id: null,
+  }
 }
 
 
@@ -178,7 +168,6 @@ function ImportModal({ onClose, onImported }: {
       setOaiInfo(infoRes.data.data)
       const fmts = fmtRes.data.data
       setOaiFormats(fmts)
-      // Auto-select first available format
       if (fmts.length > 0) setOaiPrefix(fmts[0].prefix)
     } catch (e: any) {
       setImportError(e.response?.data?.message ?? t('resources.modals.import.couldNotConnect'))
@@ -490,6 +479,68 @@ function CopyLinkButton({ nodeId, refCode }: { nodeId: number; refCode: string }
   )
 }
 
+// ─── Citation button ────────────────────────────────────────────────
+
+function CitationButton({ nodeId }: { nodeId: number }) {
+  const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
+  const [copiedStyle, setCopiedStyle] = useState<string | null>(null)
+
+  const { data: citation, isLoading } = useQuery({
+    queryKey: ['node-citation', nodeId],
+    queryFn: () => nodesApi.citation(nodeId).then(r => r.data.data),
+    enabled: open,
+  })
+
+  const copy = (styleKey: string, text: string) => {
+    navigator.clipboard.writeText(text).then(() => {
+      setCopiedStyle(styleKey)
+      setTimeout(() => setCopiedStyle(null), 2000)
+    })
+  }
+
+  const STYLES: { key: 'chicago' | 'apa' | 'isad'; label: string }[] = [
+    { key: 'chicago', label: t('resources.citation.chicago') },
+    { key: 'apa', label: t('resources.citation.apa') },
+    { key: 'isad', label: t('resources.citation.isad') },
+  ]
+
+  return (
+    <div style={{ position: 'relative' }}>
+      <button
+        className="btn btn-ghost btn-sm btn-icon"
+        onClick={() => setOpen(v => !v)}
+        title={t('resources.citation.button')}
+      >
+        <Quote size={14} />
+      </button>
+      {open && (
+        <>
+          <div style={{ position: 'fixed', inset: 0, zIndex: 100 }} onClick={() => setOpen(false)} />
+          <div className={styles.eadMenu} style={{ minWidth: 320 }}>
+            <div className={styles.eadMenuSection}>
+              <div className={styles.eadMenuSectionTitle}>{t('resources.citation.title')}</div>
+              {isLoading && <div className={styles.eadMenuItemDesc}>{t('common.loading')}</div>}
+              {citation && STYLES.map(s => (
+                <div key={s.key} style={{ padding: '6px 10px' }}>
+                  <div className={styles.eadMenuItemTitle}>{s.label}</div>
+                  <p style={{ fontSize: 12, margin: '4px 0', color: 'var(--text-secondary)' }}>
+                    {citation[s.key]}
+                  </p>
+                  <button className="btn btn-ghost btn-sm" onClick={() => copy(s.key, citation[s.key])}>
+                    <Copy size={12} />
+                    {copiedStyle === s.key ? t('resources.citation.copied') : t('resources.citation.copy')}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
 
 // ─── NodeAccessionsTab ────────────────────────────────────────────────
 
@@ -500,11 +551,9 @@ function NodeAccessionsTab({ nodeId }: { nodeId: number }) {
   const [search, setSearch] = useState('')
   const [linking, setLinking] = useState(false)
 
-  // Accessions this node is already linked to
   const { data: linkedAccessions = [], isLoading } = useQuery({
     queryKey: ['node-accessions', nodeId],
     queryFn: async () => {
-      // Find accessions that have this node linked
       const all = await acquisitionsApi.listAccessions().then(r => r.data.data)
       const linked = []
       for (const acc of all) {
@@ -704,13 +753,9 @@ function NodeDetailPanel({
     queryFn: () => nodesApi.get(nodeId).then(r => r.data.data),
   })
 
-  const statusMutation = useMutation({
-    mutationFn: (status: NodeStatus) => nodesApi.updateStatus(nodeId, status),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['node', nodeId] })
-      queryClient.invalidateQueries({ queryKey: ['node-tree'] })
-      queryClient.invalidateQueries({ queryKey: ['node-children'] })
-    },
+  const { data: counts } = useQuery({
+    queryKey: ['node-counts', nodeId],
+    queryFn: () => nodesApi.counts(nodeId).then(r => r.data.data),
   })
 
   const deleteMutation = useMutation({
@@ -748,8 +793,6 @@ function NodeDetailPanel({
   if (isLoading) return <div className={styles.detailLoading}>{t('common.loading')}</div>
   if (!data) return null
 
-  const transitions = STATUS_TRANSITIONS[data.status]
-
   return (
     <div className={styles.detailPanel}>
       {/* Header */}
@@ -773,6 +816,7 @@ function NodeDetailPanel({
               subtitle={data.ref_code}
             />
             <CopyLinkButton nodeId={nodeId} refCode={data?.ref_code ?? ''} />
+            <CitationButton nodeId={nodeId} />
             <ExportMenu nodeId={nodeId} />
             <PrintLabelsButton nodeIds={[nodeId]} />
             <button className="btn btn-ghost btn-sm btn-icon" onClick={() => setShowMove(true)} title={t('resources.moveToParent')}>
@@ -793,7 +837,7 @@ function NodeDetailPanel({
 
         <div className={styles.detailTitleRow}>
           <h2 className={styles.detailTitle}>{data.title}</h2>
-          <StatusBadge status={data.status} />
+          <NodeStatusBadges node={data} showPortal />
         </div>
 
         <div className={styles.detailMeta}>
@@ -818,52 +862,47 @@ function NodeDetailPanel({
           )}
         </div>
 
-        {transitions.length > 0 && (
-          <div className={styles.statusActions}>
-            {transitions.map(s => (
-              <button
-                key={s}
-                className="btn btn-secondary btn-sm"
-                onClick={() => statusMutation.mutate(s)}
-                disabled={statusMutation.isPending}
-              >
-                {t('resources.setStatus', { status: t(`resources.status.${s}`) })}
-              </button>
-            ))}
-          </div>
-        )}
+        <NodeStatusPanel node={data} />
       </div>
 
       {/* Tabs */}
-<div className={styles.tabs}>
-  {[
-    { key: 'details',         icon: <FileText size={13} />,   label: t('resources.tabs.details') },
-    { key: 'relations',       icon: <Link size={13} />,       label: t('resources.tabs.relations') },
-    { key: 'identifiers',     icon: <Fingerprint size={13} />, label: `${t('resources.tabs.identifiers')}${data.identifiers?.length ? ` (${data.identifiers.length})` : ''}` },
-    { key: 'locations',       icon: <MapPin size={13} />,     label: t('resources.tabs.locations') },
-    { key: 'classifications', icon: <Tag size={13} />,        label: t('resources.tabs.classifications') },
-    { key: 'places',          icon: <MapPin size={13} />,     label: t('resources.tabs.places') },
-    { key: 'flags',           icon: <Flag size={13} />,       label: `${t('flags.title')}${data?.open_flag_count ? ` (${data.open_flag_count})` : ''}` },
-    { key: 'accessions',      icon: <Archive size={13} />,    label: t('resources.tabs.accessions') },
-    { key: 'tags',            icon: <Tag size={13} />,        label: t('resources.tabs.tags') },
-    { key: 'notes',           icon: <StickyNote size={13} />, label: `${t('resources.tabs.notes')}${data.notes.length ? ` (${data.notes.length})` : ''}` },
-    { key: 'attachments',     icon: <Paperclip size={13} />,  label: `${t('resources.tabs.files')}${data.attachments.length ? ` (${data.attachments.length})` : ''}` },
-    ...(data.is_object ? [{
-      key: 'representations',
-      icon: <Layers size={13} />,
-      label: `${t('resources.tabs.objects')}${data.representations?.length ? ` (${data.representations.length})` : ''}`,
-    }] : []),
-    { key: 'history',         icon: <History size={13} />,   label: t('resources.tabs.history') },
-  ].map(({ key, icon, label }) => (
-    <button
-      key={key}
-      className={`${styles.tab} ${activeTab === key ? styles.tabActive : ''}`}
-      onClick={() => setActiveTab(key as typeof activeTab)}
-    >
-      {icon}{label}
-    </button>
-  ))}
-</div>
+      <div className={styles.tabs}>
+        {([
+          { key: 'details',         icon: <FileText size={13} />,    label: t('resources.tabs.details') },
+          { key: 'relations',       icon: <Link size={13} />,        label: t('resources.tabs.relations'),       count: counts?.relations },
+          { key: 'identifiers',     icon: <Fingerprint size={13} />, label: t('resources.tabs.identifiers'),     count: counts?.identifiers },
+          { key: 'locations',       icon: <MapPin size={13} />,      label: t('resources.tabs.locations') },
+          { key: 'classifications', icon: <Tag size={13} />,         label: t('resources.tabs.classifications'), count: counts?.classifications },
+          { key: 'places',          icon: <MapPin size={13} />,      label: t('resources.tabs.places'),          count: counts?.places },
+          { key: 'flags',           icon: <Flag size={13} />,        label: t('flags.title'),                    count: counts?.flags, warning: true },
+          { key: 'accessions',      icon: <Archive size={13} />,     label: t('resources.tabs.accessions') },
+          { key: 'tags',            icon: <Tag size={13} />,         label: t('resources.tabs.tags'),            count: counts?.tags },
+          { key: 'notes',           icon: <StickyNote size={13} />,  label: t('resources.tabs.notes'),           count: counts?.notes },
+          { key: 'attachments',     icon: <Paperclip size={13} />,   label: t('resources.tabs.files'),           count: counts?.attachments },
+          ...(data.is_object ? [{
+            key: 'representations',
+            icon: <Layers size={13} />,
+            label: t('resources.tabs.objects'),
+            count: data.representations?.length,
+          }] : []),
+          { key: 'history',         icon: <History size={13} />,     label: t('resources.tabs.history') },
+        ] as { key: string; icon: ReactNode; label: string; count?: number; warning?: boolean }[])
+          .map(({ key, icon, label, count, warning }) => (
+            <button
+              key={key}
+              className={`${styles.tab} ${activeTab === key ? styles.tabActive : ''}`}
+              onClick={() => setActiveTab(key as typeof activeTab)}
+            >
+              {icon}
+              {label}
+              {!!count && (
+                <span className={`${styles.tabCount} ${warning ? styles.tabCountWarning : ''}`}>
+                  {count > 99 ? '99+' : count}
+                </span>
+              )}
+            </button>
+          ))}
+      </div>
 
       {showMove && data && (
         <MoveNodeDialog
@@ -873,19 +912,19 @@ function NodeDetailPanel({
         />
       )}
       <div className={styles.detailContent}>
-        {activeTab === 'details'     && <DetailsTab node={data} onSelectChild={onSelectChild} />}
+        {activeTab === 'details'         && <DetailsTab node={data} onSelectChild={onSelectChild} />}
         {activeTab === 'relations'       && <NodeRelationsTab nodeId={nodeId} />}
         {activeTab === 'identifiers'     && <NodeIdentifiersTab nodeId={nodeId} />}
         {activeTab === 'locations'       && <NodeLocationsTab nodeId={nodeId} />}
         {activeTab === 'classifications' && <NodeClassificationsTab nodeId={nodeId} />}
         {activeTab === 'places'          && <PlacesPanel entityType="node" entityId={nodeId} />}
         {activeTab === 'tags'            && <TagsPanel entityType="node" entityId={nodeId} />}
-        {activeTab === 'flags'          && <FlagsTab nodeId={nodeId} />}
-        {activeTab === 'accessions'     && <NodeAccessionsTab nodeId={nodeId} />}
-        {activeTab === 'notes'       && <NotesTab node={data} />}
-        {activeTab === 'attachments' && <AttachmentsTab node={data} />}
+        {activeTab === 'flags'           && <FlagsTab nodeId={nodeId} />}
+        {activeTab === 'accessions'      && <NodeAccessionsTab nodeId={nodeId} />}
+        {activeTab === 'notes'           && <NotesTab node={data} />}
+        {activeTab === 'attachments'     && <AttachmentsTab node={data} />}
         {activeTab === 'representations' && <RepresentationsTab node={data} />}
-        {activeTab === 'history'     && <HistoryTab nodeId={nodeId} />}
+        {activeTab === 'history'         && <HistoryTab nodeId={nodeId} />}
       </div>
     </div>
   )
@@ -908,7 +947,6 @@ function ChildrenTab({ nodeId, onSelect }: { nodeId: number; onSelect: (node: No
   })
   const total: number = (countData as any)?.meta?.total ?? 0
 
-  // The full, searchable, paginated list — only fetched once expanded.
   const { data, isLoading } = useQuery({
     queryKey: ['node-children-list', nodeId, search, page],
     queryFn: () => nodesApi.list({ parent_id: nodeId, q: search || undefined, page, per_page: PER_PAGE }).then(r => r.data),
@@ -962,11 +1000,7 @@ function ChildrenTab({ nodeId, onSelect }: { nodeId: number; onSelect: (node: No
                   {child.level_of_description && (
                     <span className={styles.childRowLevel}>{child.level_of_description}</span>
                   )}
-                  {child.status !== 'published' && (
-                    <span className={`badge badge-${child.status}`} style={{ fontSize: '10px', padding: '1px 5px' }}>
-                      {t(`resources.status.${child.status}`)}
-                    </span>
-                  )}
+                  <NodeStatusBadges node={child} size="xs" />
                 </div>
               </div>
               <ChevronRight size={12} className={styles.childRowArrow} />
@@ -1241,9 +1275,6 @@ function AttachmentsTab({ node }: { node: NodeDetail }) {
       {node.attachments.map((att: any) => {
         const downloadUrl = nodesApi.getDownloadUrl(node.id, att.id)
         const thumbUrl = nodesApi.getThumbnailUrl(node.id, att.id)
-        const mime = att.mime_type ?? ''
-        const isImage = mime.startsWith('image/')
-        const isPdf = mime === 'application/pdf'
         const hasThumb = att.has_thumbnail
         const isExpanded = expandedId === att.id
 
@@ -1458,28 +1489,22 @@ export default function ResourcesPage() {
   }
 
   const [selectedNode, setSelectedNode] = useState<NodeStub | null>(
-    initialNodeId
-      ? { id: initialNodeId, title: '', ref_code: '', local_ref: '',
-          level_of_description: '', status: 'draft' as unknown as NodeStatus,
-          date_start: null, date_end: null, has_children: false, parent_id: null }
-      : null
+    initialNodeId ? placeholderNode(initialNodeId) : null
   )
   const [viewMode, setViewMode] = useState<ViewMode>('detail')
   const [editingNode, setEditingNode] = useState<NodeDetail | null>(null)
   const [addChildParentId, setAddChildParentId] = useState<number | null>(null)
 
-  // When navigating here from search (even if already on this page),
-  // location.state changes but useState initializer doesn't re-run.
-  // This effect picks up the new selectNodeId.
+  // location.state changes when navigating here from search, but the useState
+  // initializer does not re-run, so pick up the new selectNodeId here.
   useEffect(() => {
     const id = location.state?.selectNodeId ?? (searchParams.get('node') ? parseInt(searchParams.get('node')!) : null)
     if (id) {
-      setSelectedNode({ id, title: '', ref_code: '', local_ref: '',
-        level_of_description: '', status: 'draft' as unknown as NodeStatus,
-        date_start: null, date_end: null, has_children: false, parent_id: null })
+      setSelectedNode(placeholderNode(id))
       setViewMode('detail')
+      setEditingNode(null)
     }
-  }, [location.state?.selectNodeId, searchParams.get('node')])
+  }, [location.key])
 
   const handleSelect = (node: NodeStub) => {
     setSelectedNode(node)
