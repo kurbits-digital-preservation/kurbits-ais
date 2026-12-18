@@ -5,7 +5,7 @@ import {
   Plus, Users, User, Building2, UsersRound, Bot,
   Pencil, Trash2, Link, FileText, StickyNote,
   X, Save, ExternalLink, Globe, Upload, Check, AlertCircle,
-  MapPin, Tag as Tag2, Search, Download, Fingerprint, Paperclip
+  MapPin, Tag as Tag2, Search, Download, Fingerprint, Paperclip, Signature
 } from 'lucide-react'
 import { agentsApi, agentsImportApi, nodesApi} from '@/api'
 import PlacesPanel from '@/components/geo/PlacesPanel'
@@ -14,14 +14,19 @@ import {
   PageShell, SidebarPanel, EmptyState, Tabs,
   FieldList, SearchInput, Spinner, TypePill
 } from '@/components/ui'
+import type { TabDef } from '@/components/ui'
 import type { AgentDetail, AgentStub, AgentType } from '@/types'
 import styles from './AgentsPage.module.css'
-import AuthorityLookup from '@/components/ui/AuthorityLookup'
-import type { AuthorityResult } from '@/components/ui/AuthorityLookup'
 import BookmarkButton from '@/components/layout/BookmarkButton'
 import AgentIdentifiersTab from '@/components/agent/AgentIdentifiersTab'
 import AgentAttachmentsTab from '@/components/agent/AgentAttachmentsTab'
+import AgentNameFormsTab from '@/components/agent/AgentNameFormsTab'
 import { useTranslation } from 'react-i18next'
+import { MetadataFieldInput, MetadataFieldValue } from '@/components/node/MetadataFieldRenderer'
+import type { MetadataField } from '@/components/node/MetadataFieldRenderer'
+import AgentSourcePanel from '@/components/agent/AgentSourcePanel'
+import type { AgentSourceApplyResult, AgentSourceImport } from '@/types'
+import WikidataExportDialog from '@/components/agent/WikidataExportDialog'
 
 // ─── Constants ───────────────────────────────────────────────────────
 
@@ -45,7 +50,10 @@ function AgentListItem({
   isSelected: boolean
   onClick: () => void
 }) {
+  const { t } = useTranslation()
   const Icon = AGENT_TYPE_ICONS[agent.agent_type]
+  const otherNames = agent.other_names ?? []
+  const hiddenCount = (agent.other_names_total ?? otherNames.length) - otherNames.length
   return (
     <div
       className={`${styles.listItem} ${isSelected ? styles.listItemSelected : ''}`}
@@ -56,6 +64,12 @@ function AgentListItem({
       </div>
       <div className={styles.listItemBody}>
         <span className={styles.listItemName}>{agent.name}</span>
+        {otherNames.length > 0 && (
+          <span className={styles.listItemOtherNames} title={otherNames.join(' · ')}>
+            {otherNames.join(' · ')}
+            {hiddenCount > 0 && ` ${t('agents.nameForms.andMore', { count: hiddenCount })}`}
+          </span>
+        )}
         <div className={styles.listItemMeta}>
           <TypePill type={agent.agent_type} />
           {(agent.date_from || agent.date_to) && (
@@ -63,14 +77,12 @@ function AgentListItem({
               {agent.date_from ?? '?'}{agent.date_to ? ` – ${agent.date_to}` : ''}
             </span>
           )}
-          {agent.identifier && (
-            <span className={styles.listItemId}>{agent.identifier}</span>
-          )}
         </div>
       </div>
     </div>
   )
 }
+// ─── Agent form ───────────────────────────────────────────────────────
 
 // ─── Agent form ───────────────────────────────────────────────────────
 
@@ -81,50 +93,114 @@ interface AgentFormData {
   description: string
   date_from: string
   date_to: string
-  identifier: string
   website: string
+  metadata_spec: Record<string, unknown>
+  record_source_imports?: { token: string; identifiers: string[]; name_forms: string[] }[]
+}
+
+interface PendingIdentifier {
+  scheme: string
+  value: string
+  source_url?: string
 }
 
 const EMPTY_FORM: AgentFormData = {
   name: '', agent_type: 'person', authorized_form: '',
-  description: '', date_from: '', date_to: '',
-  identifier: '', website: '',
+  description: '', date_from: '', date_to: '', website: '',
+  metadata_spec: {},
 }
+
+const SOURCE_AGENT_FIELDS = [
+  'name', 'authorized_form', 'description', 'date_from', 'date_to', 'website',
+] as const
 
 function AgentForm({
   initial,
+  agentId,
   onSave,
   onCancel,
   isSaving,
 }: {
   initial?: Partial<AgentFormData>
+  agentId?: number
   onSave: (data: AgentFormData) => void
   onCancel: () => void
   isSaving: boolean
 }) {
   const { t } = useTranslation()
   const [form, setForm] = useState<AgentFormData>({ ...EMPTY_FORM, ...initial })
+  const [pendingImports, setPendingImports] = useState<AgentSourceImport[]>([])
   const set = (field: keyof AgentFormData) =>
     (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
       setForm(f => ({ ...f, [field]: e.target.value }))
 
-  const handleAuthorityApply = (result: AuthorityResult) => {
-    setForm(f => ({
-      ...f,
-      name:             result.name || f.name,
-      authorized_form:  result.authorized_form || f.authorized_form,
-      agent_type:       result.agent_type || f.agent_type,
-      date_from:        result.date_from || f.date_from,
-      date_to:          result.date_to || f.date_to,
-      description:      result.description || f.description,
-      identifier:       result.identifier || f.identifier,
-      website:          result.website || f.website,
-    }))
+  const { data: typeSchema } = useQuery({
+    queryKey: ['agent-type-schema', form.agent_type],
+    queryFn: () => agentsApi.getTypeSchema(form.agent_type),
+    staleTime: 60_000,
+  })
+  const metadataFields = (typeSchema?.metadata_schema?.fields ?? []) as MetadataField[]
+
+  const isFirstTypeRender = useRef(true)
+  useEffect(() => {
+    if (isFirstTypeRender.current) { isFirstTypeRender.current = false; return }
+    setPendingImports([])
+  }, [form.agent_type])
+
+  const setMetadata = (key: string, value: unknown) =>
+    setForm(f => ({ ...f, metadata_spec: { ...f.metadata_spec, [key]: value } }))
+
+  const currentAgentValues: Record<string, unknown> = Object.fromEntries(
+    SOURCE_AGENT_FIELDS.map(field => [field, form[field]])
+  )
+
+  // ─── Source plugins ─────────────────────────────────────────────
+
+  const handleSourceApply = (result: AgentSourceApplyResult) => {
+    setForm(f => {
+      const next: AgentFormData = { ...f, metadata_spec: { ...f.metadata_spec, ...result.meta } }
+      for (const [field, value] of Object.entries(result.agent)) {
+        if ((SOURCE_AGENT_FIELDS as readonly string[]).includes(field)) {
+          (next as any)[field] = value
+        }
+      }
+      return next
+    })
+    setPendingImports(prev => [
+      ...prev.filter(p => p.integration_id !== result.sourceImport.integration_id),
+      result.sourceImport,
+    ])
   }
+
+  const removePendingImportItem = (integrationId: number, kind: 'identifier' | 'name_form', key: string) =>
+    setPendingImports(prev => prev.map(imp => {
+      if (imp.integration_id !== integrationId) return imp
+      return kind === 'identifier'
+        ? { ...imp, identifiers: imp.identifiers.filter(i => i.scheme !== key) }
+        : { ...imp, name_forms: imp.name_forms.filter(nf => nf.type !== key) }
+    }))
+
+  const handleSave = () => onSave({
+    ...form,
+    record_source_imports: pendingImports.map(imp => ({
+      token: imp.token,
+      identifiers: imp.identifiers.map(i => i.scheme),
+      name_forms: imp.name_forms.map(nf => nf.type),
+    })),
+  })
 
   return (
     <div className={styles.form}>
-      <AuthorityLookup onApply={handleAuthorityApply} />
+      <AgentSourcePanel
+        agentType={form.agent_type}
+        agentId={agentId}
+        currentAgent={currentAgentValues}
+        currentMeta={form.metadata_spec}
+        pendingImports={pendingImports}
+        onApply={handleSourceApply}
+        onRemovePending={removePendingImportItem}
+      />
+
       <div className={styles.formGrid}>
         <div className="form-group" style={{ gridColumn: '1 / -1' }}>
           <label>{t('agents.form.name')}</label>
@@ -157,12 +233,6 @@ function AgentForm({
         </div>
 
         <div className="form-group">
-          <label>{t('agents.form.externalId')}</label>
-          <input value={form.identifier} onChange={set('identifier')}
-            placeholder={t('agents.form.externalIdPlaceholder')} />
-        </div>
-
-        <div className="form-group">
           <label>{t('agents.form.website')}</label>
           <input value={form.website} onChange={set('website')}
             placeholder="https://…" type="url" />
@@ -173,6 +243,25 @@ function AgentForm({
           <textarea value={form.description} onChange={set('description')}
             rows={5} placeholder={t('agents.form.descriptionPlaceholder')} />
         </div>
+
+        {metadataFields.length > 0 && (
+          <>
+            <h3 style={{
+              gridColumn: '1 / -1', margin: 'var(--space-3) 0 0',
+              fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--color-ink)',
+            }}>
+              {t('agents.form.typeSpecificFields', { type: t(`agents.types.${form.agent_type}`) })}
+            </h3>
+            {metadataFields.map(field => (
+              <MetadataFieldInput
+                key={field.name}
+                field={field}
+                value={form.metadata_spec[field.name]}
+                onChange={setMetadata}
+              />
+            ))}
+          </>
+        )}
       </div>
 
       <div className={styles.formActions}>
@@ -181,7 +270,7 @@ function AgentForm({
         </button>
         <button
           className="btn btn-primary"
-          onClick={() => onSave(form)}
+          onClick={handleSave}
           disabled={!form.name || isSaving}
         >
           {isSaving ? <Spinner size={14} /> : <Save size={14} />}
@@ -196,6 +285,20 @@ function AgentForm({
 
 function DetailsTab({ agent }: { agent: AgentDetail }) {
   const { t } = useTranslation()
+
+  const { data: typeSchema } = useQuery({
+    queryKey: ['agent-type-schema', agent.agent_type],
+    queryFn: () => agentsApi.getTypeSchema(agent.agent_type),
+    staleTime: 60_000,
+  })
+
+  const schemaFields = (typeSchema?.metadata_schema?.fields ?? agent.metadata_fields ?? []) as MetadataField[]
+  const metadata = agent.metadata_spec ?? {}
+  const customFields = schemaFields.filter(f => {
+    const value = metadata[f.name]
+    return value !== undefined && value !== null && value !== '' && !(Array.isArray(value) && value.length === 0)
+  })
+
   return (
     <div className={styles.tabContent}>
       <FieldList fields={[
@@ -204,12 +307,15 @@ function DetailsTab({ agent }: { agent: AgentDetail }) {
         { label: t('agents.details.dateOfExistence'), value: agent.date_from || agent.date_to
             ? `${agent.date_from ?? '?'}${agent.date_to ? ` – ${agent.date_to}` : ` – ${t('agents.details.present')}`}`
             : null },
-        { label: t('agents.details.externalIdentifier'), value: agent.identifier },
         { label: t('agents.details.website'), value: agent.website
             ? <a href={agent.website} target="_blank" rel="noreferrer">
                 {agent.website} <ExternalLink size={11} />
               </a>
             : null },
+        ...customFields.map(field => ({
+          label: field.label || field.name,
+          value: <MetadataFieldValue field={field} value={metadata[field.name]} />,
+        })),
       ]} />
       <div className={styles.detailFooter}>
         <span>{t('agents.details.createdBy', { name: agent.created_by || '—' })}</span>
@@ -622,6 +728,12 @@ function AgentDetailPanel({
     queryFn: () => agentsApi.get(agentId).then(r => r.data.data),
   })
 
+  const { data: counts } = useQuery({
+    queryKey: ['agent-counts', agentId],
+    queryFn: () => agentsApi.counts(agentId).then(r => r.data.data),
+  })
+  const [showWikidataExport, setShowWikidataExport] = useState(false)
+
   const deleteMutation = useMutation({
     mutationFn: () => agentsApi.delete(agentId),
     onSuccess: () => {
@@ -637,15 +749,16 @@ function AgentDetailPanel({
 
   const Icon = AGENT_TYPE_ICONS[agent.agent_type]
 
-  const tabs = [
+  const tabs: TabDef[] = [
     { key: 'details',     icon: <FileText size={13} />,    label: t('resources.tabs.details') },
-    { key: 'relations',   icon: <Link size={13} />,         label: `${t('agents.detail.tabs.relations')}${agent.relations.length ? ` (${agent.relations.length})` : ''}` },
-    { key: 'identifiers', icon: <Fingerprint size={13} />,  label: `${t('resources.tabs.identifiers')}${(agent as any).identifiers?.length ? ` (${(agent as any).identifiers.length})` : ''}` },
-    { key: 'resources',   icon: <Globe size={13} />,        label: `${t('agents.detail.tabs.resources')}${agent.node_count ? ` (${agent.node_count})` : ''}` },
-    { key: 'places',      icon: <MapPin size={13} />,       label: t('resources.tabs.places') },
-    { key: 'tags',        icon: <Tag2 size={13} />,         label: t('resources.tabs.tags') },
-    { key: 'notes',       icon: <StickyNote size={13} />,   label: `${t('resources.tabs.notes')}${agent.notes.length ? ` (${agent.notes.length})` : ''}` },
-    { key: 'files',       icon: <Paperclip size={13} />,    label: `${t('resources.tabs.files')}${(agent as any).attachments?.length ? ` (${(agent as any).attachments.length})` : ''}` },
+    { key: 'nameForms',   icon: <Signature size={13} />,   label: t('agents.nameForms.title'),       count: counts?.name_forms },
+    { key: 'relations',   icon: <Link size={13} />,        label: t('agents.detail.tabs.relations'), count: counts?.relations },
+    { key: 'identifiers', icon: <Fingerprint size={13} />, label: t('resources.tabs.identifiers'),   count: counts?.identifiers },
+    { key: 'resources',   icon: <Globe size={13} />,       label: t('agents.detail.tabs.resources'), count: counts?.resources },
+    { key: 'places',      icon: <MapPin size={13} />,      label: t('resources.tabs.places'),        count: counts?.places },
+    { key: 'tags',        icon: <Tag2 size={13} />,        label: t('resources.tabs.tags'),          count: counts?.tags },
+    { key: 'notes',       icon: <StickyNote size={13} />,  label: t('resources.tabs.notes'),         count: counts?.notes },
+    { key: 'files',       icon: <Paperclip size={13} />,   label: t('resources.tabs.files'),         count: counts?.attachments },
   ]
 
   return (
@@ -681,6 +794,14 @@ function AgentDetailPanel({
             </a>
             <button className="btn btn-ghost btn-sm btn-icon" onClick={() => onEdit(agent)} title={t('common.edit')}>
               <Pencil size={14} />
+
+            </button>
+            <button
+              className="btn btn-ghost btn-sm btn-icon"
+              onClick={() => setShowWikidataExport(true)}
+              title={t('agents.wikidata.button')}
+            >
+              <Globe size={14} />
             </button>
             <button
               className="btn btn-ghost btn-sm btn-icon"
@@ -693,12 +814,19 @@ function AgentDetailPanel({
             </button>
           </div>
         </div>
+              {showWikidataExport && (
+        <WikidataExportDialog
+          agentIds={[agent.id]}
+          onClose={() => setShowWikidataExport(false)}
+        />
+      )}
       </div>
 
       <Tabs tabs={tabs} active={tab} onChange={setTab} />
 
       <div className={styles.detailBody}>
         {tab === 'details'     && <DetailsTab agent={agent} />}
+        {tab === 'nameForms'   && <AgentNameFormsTab agentId={agent.id} />}
         {tab === 'relations'   && <RelationsTab agent={agent} />}
         {tab === 'identifiers' && <AgentIdentifiersTab agentId={agent.id} />}
         {tab === 'resources'   && <LinkedResourcesTab agent={agent} />}
@@ -801,6 +929,12 @@ function EacCpfImportModal({ onClose, onImported }: {
     </div>
   )
 }
+async function attachPendingIdentifiers(agentId: number, pending: PendingIdentifier[]) {
+  if (pending.length === 0) return
+  await Promise.allSettled(
+    pending.map(p => agentsApi.addIdentifier(agentId, { scheme_name: p.scheme, value: p.value }))
+  )
+}
 
 export default function AgentsPage() {
   const { t } = useTranslation()
@@ -838,11 +972,12 @@ export default function AgentsPage() {
     }).then(r => r.data),
   })
 
-  const createMutation = useMutation({
+    const createMutation = useMutation({
     mutationFn: (formData: AgentFormData) => agentsApi.create(formData as any),
     onSuccess: (res) => {
+      const agentId = res.data.data.id
       queryClient.invalidateQueries({ queryKey: ['agents'] })
-      setSelectedId(res.data.data.id)
+      setSelectedId(agentId)
       setViewMode('detail')
     },
   })
@@ -850,9 +985,11 @@ export default function AgentsPage() {
   const updateMutation = useMutation({
     mutationFn: (formData: AgentFormData) => agentsApi.update(editingAgent!.id, formData as any),
     onSuccess: (res) => {
+      const agentId = res.data.data.id
       queryClient.invalidateQueries({ queryKey: ['agents'] })
-      queryClient.invalidateQueries({ queryKey: ['agent', editingAgent!.id] })
-      setSelectedId(res.data.data.id)
+      queryClient.invalidateQueries({ queryKey: ['agent', agentId] })
+      queryClient.invalidateQueries({ queryKey: ['agent-identifiers', agentId] })
+      setSelectedId(agentId)
       setViewMode('detail')
       setEditingAgent(null)
     },
@@ -937,7 +1074,8 @@ export default function AgentsPage() {
               </h2>
             </div>
             <div className={styles.formPanelBody}>
-              <AgentForm
+                            <AgentForm
+                            agentId={editingAgent?.id}
                 initial={editingAgent ? {
                   name: editingAgent.name,
                   agent_type: editingAgent.agent_type,
@@ -945,8 +1083,8 @@ export default function AgentsPage() {
                   description: editingAgent.description ?? '',
                   date_from: editingAgent.date_from ?? '',
                   date_to: editingAgent.date_to ?? '',
-                  identifier: editingAgent.identifier ?? '',
                   website: editingAgent.website ?? '',
+                  metadata_spec: { ...(editingAgent.metadata_spec ?? {}) },
                 } : undefined}
                 onSave={(formData) => {
                   if (viewMode === 'create') createMutation.mutate(formData)
