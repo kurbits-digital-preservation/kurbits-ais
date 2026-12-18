@@ -4,7 +4,7 @@ Label PDF generator for archival boxes and volumes.
 from __future__ import annotations
 
 import io
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Optional
 
 from reportlab.lib import colors
@@ -163,6 +163,17 @@ class LabelData:
     parent_date_from: Optional[str] = None
     parent_date_to: Optional[str] = None
     copies: int = 1
+    ancestors: list[dict] = field(default_factory=list)
+
+    def at_level(self, level: Optional[str]) -> Optional[dict]:
+        """Nearest node at the given level, from this node upwards."""
+        if not level:
+            return None
+        wanted = level.strip().lower()
+        for entry in reversed(self.ancestors):
+            if (entry.get('level') or '').strip().lower() == wanted:
+                return entry
+        return None
 
     @staticmethod
     def _year_range(a, b) -> str:
@@ -476,7 +487,15 @@ def _draw_label_portrait(c: canvas.Canvas, label: LabelData, fmt: LabelFormat,
 
 
 
-def _field_value(label, field):
+LEVEL_FIELDS = ('level_title', 'level_code')
+
+
+def _field_value(label, field, el=None):
+    if field in LEVEL_FIELDS:
+        entry = label.at_level((el or {}).get('level'))
+        if not entry:
+            return ''
+        return (entry.get('title') if field == 'level_title' else entry.get('local_ref')) or ''
     if field == 'ref_code':      return label.ref_code or ''
     if field == 'title':         return label.title or ''
     if field == 'level':         return (label.level or '').upper()
@@ -490,12 +509,31 @@ def _field_value(label, field):
     return ''
 
 
+STANDARD_FIELDS = (
+    'ref_code', 'title', 'level', 'date', 'local_ref', 'location',
+    'institution', 'parent_ref_code', 'parent_title', 'parent_date',
+)
+
+
+def label_sample(label: LabelData) -> dict[str, str]:
+    """All field values for one label, as used by the designer preview.
+    Level fields are keyed 'level_title:<level>' and 'level_code:<level>'."""
+    sample = {f: _field_value(label, f) for f in STANDARD_FIELDS}
+    for entry in label.ancestors:
+        key = (entry.get('level') or '').strip().lower()
+        if not key:
+            continue
+        sample[f'level_title:{key}'] = entry.get('title') or ''
+        sample[f'level_code:{key}'] = entry.get('local_ref') or ''
+    return sample
+
+
 def _draw_text_element(c, el, label, x0, y0, w, h):
     ex = x0 + el.get('x', 0) * w
     ey_top = y0 + h - el.get('y', 0) * h
     ew = el.get('w', 1) * w
     eh = el.get('h', 0.1) * h
-    text = _field_value(label, el.get('field', '')) if el.get('type') == 'field' else el.get('text', '')
+    text = _field_value(label, el.get('field', ''), el) if el.get('type') == 'field' else el.get('text', '')
     if not text:
         return
     font = 'Helvetica-Bold' if el.get('bold') else 'Helvetica'
@@ -524,7 +562,7 @@ def _draw_barcode_element(c, el, label, x0, y0, w, h):
     ey = y0 + h - (el.get('y', 0) + el.get('h', 0.2)) * h
     ew = el.get('w', 0.9) * w
     eh = el.get('h', 0.2) * h
-    value = _field_value(label, el.get('field', 'ref_code')) or label.ref_code or ''
+    value = _field_value(label, el.get('field', 'ref_code'), el) or label.ref_code or ''
     if not value:
         return
     try:
@@ -543,7 +581,7 @@ def _draw_qr_element(c, el, label, x0, y0, w, h):
     ex = x0 + el.get('x', 0) * w
     size = min(el.get('w', 0.2) * w, el.get('h', 0.2) * h)
     ey = y0 + h - (el.get('y', 0) * h) - size
-    value = _field_value(label, el.get('field', 'ref_code')) or label.ref_code or ''
+    value = _field_value(label, el.get('field', 'ref_code'), el) or label.ref_code or ''
     if not value:
         return
     try:
