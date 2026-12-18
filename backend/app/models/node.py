@@ -4,11 +4,17 @@ from enum import Enum
 import sqlalchemy as sa
 import sqlalchemy.orm as so
 from app.extensions import db
+import re
 
 
-class NodeStatus(str, Enum):
+class DescriptionStatus(str, Enum):
     DRAFT = 'draft'
-    PUBLISHED = 'published'
+    FINAL = 'final'
+
+
+class AccessStatus(str, Enum):
+    OPEN = 'open'
+    REVIEW = 'review'
     RESTRICTED = 'restricted'
 
 
@@ -46,6 +52,15 @@ class NodeRelationType(db.Model):
     def __repr__(self):
         return f'<NodeRelationType {self.name}>'
 
+_NATURAL_DIGITS = re.compile(r'(\d+)', re.ASCII)
+_NATURAL_PAD = 12
+
+
+def natural_sort_key(value: Optional[str]) -> str:
+    if not value:
+        return ''
+    parts = _NATURAL_DIGITS.split(value.strip().lower())
+    return ''.join(p.zfill(_NATURAL_PAD) if i % 2 else p for i, p in enumerate(parts))
 
 class Node(db.Model):
     __tablename__ = 'nodes'
@@ -53,11 +68,10 @@ class Node(db.Model):
     id: so.Mapped[int] = so.mapped_column(primary_key=True)
     institution_id: so.Mapped[int] = so.mapped_column(sa.ForeignKey('institutions.id', ondelete='CASCADE'))
 
-    # --- Reference code ---
-    # Full globally unique ref: SE-GBG-A1 / SE-GBG-A1:B2 etc.
-    # local_ref is the archivist-assigned portion within its parent
     local_ref: so.Mapped[str] = so.mapped_column(sa.String(100))
     ref_code: so.Mapped[str] = so.mapped_column(sa.String(500), unique=True)  # full computed ref
+    local_ref_sort: so.Mapped[str] = so.mapped_column(sa.Text, default='')
+    sort_order: so.Mapped[Optional[int]] = so.mapped_column(sa.Integer, nullable=True)
 
     # --- Core description fields (ISAD(G) inspired) ---
     title: so.Mapped[str] = so.mapped_column(sa.String(500))
@@ -81,10 +95,23 @@ class Node(db.Model):
     # --- Extended/level-specific metadata ---
     metadata_spec: so.Mapped[Optional[dict]] = so.mapped_column(sa.JSON, nullable=True, default=dict)
 
-    # --- Status ---
-    status: so.Mapped[NodeStatus] = so.mapped_column(
-        sa.Enum(NodeStatus), nullable=False, default=NodeStatus.DRAFT
+    # --- Description, publication and access ---
+    description_status: so.Mapped[str] = so.mapped_column(
+        sa.String(20), nullable=False,
+        default=DescriptionStatus.DRAFT.value, server_default=DescriptionStatus.DRAFT.value,
     )
+    portal_published: so.Mapped[bool] = so.mapped_column(
+        sa.Boolean, nullable=False, default=False, server_default=sa.false(),
+    )
+    portal_published_at: so.Mapped[Optional[datetime]] = so.mapped_column(
+        sa.DateTime(timezone=True), nullable=True,
+    )
+    access_status: so.Mapped[str] = so.mapped_column(
+        sa.String(20), nullable=False,
+        default=AccessStatus.OPEN.value, server_default=AccessStatus.OPEN.value,
+    )
+    access_basis: so.Mapped[Optional[str]] = so.mapped_column(sa.String(300), nullable=True)
+    access_restricted_until: so.Mapped[Optional[date]] = so.mapped_column(sa.Date, nullable=True)
 
     # --- Hierarchy ---
     hierarchy_type_id: so.Mapped[int] = so.mapped_column(
@@ -176,11 +203,38 @@ class Node(db.Model):
 
     __table_args__ = (
         sa.UniqueConstraint('local_ref', 'parent_id', 'institution_id', name='uq_local_ref_per_parent'),
-        # Serves children lookups AND their ORDER BY local_ref in one index
-        sa.Index('ix_nodes_parent_local_ref', 'parent_id', 'local_ref'),
-        # Serves root listing per institution (parent_id IS NULL scans)
+        sa.Index('ix_nodes_parent_sort', 'parent_id', 'sort_order', 'local_ref_sort'),
         sa.Index('ix_nodes_institution_parent', 'institution_id', 'parent_id'),
     )
+
+    @classmethod
+    def sibling_order(cls):
+        return (cls.sort_order.asc().nulls_last(), cls.local_ref_sort.asc(), cls.id.asc())
+
+    @so.validates('hierarchy_type_id', 'parent_id')
+    def _coerce_int_fk(self, key, value):
+        if value is None or value == '':
+            value = None
+        else:
+            try:
+                value = int(value)
+            except (TypeError, ValueError):
+                raise ValueError(f'{key} must be an integer, got {value!r}')
+        if key == 'parent_id' and value != self.parent_id:
+            self.sort_order = None
+        return value
+
+    @so.validates('parent')
+    def _reset_sort_on_reparent(self, key, value):
+        new_parent_id = value.id if value is not None else None
+        if new_parent_id != self.parent_id:
+            self.sort_order = None
+        return value
+
+    @so.validates('local_ref')
+    def _set_local_ref_sort(self, key, value):
+        self.local_ref_sort = natural_sort_key(value)
+        return value
 
     def __repr__(self):
         return f'<Node {self.ref_code}: {self.title}>'
@@ -317,7 +371,16 @@ class Node(db.Model):
         ).scalar_one_or_none()
         return level.effective_is_object_level if level else False
 
-    # --- Versioning ---
+    def inherit_access_from(self, parent: Optional['Node']) -> None:
+        if parent is None:
+            return
+        self.access_status = parent.access_status
+        self.access_basis = parent.access_basis
+        self.access_restricted_until = parent.access_restricted_until
+
+    @property
+    def files_publishable(self) -> bool:
+        return self.access_status == AccessStatus.OPEN.value
 
     def to_dict(self) -> Dict:
         return {
@@ -337,7 +400,12 @@ class Node(db.Model):
             'language': self.language,
             'finding_aids': self.finding_aids,
             'metadata_spec': self.metadata_spec,
-            'status': self.status.value,
+            'description_status': self.description_status,
+            'access_status': self.access_status,
+            'access_basis': self.access_basis,
+            'access_restricted_until': (
+                self.access_restricted_until.isoformat() if self.access_restricted_until else None
+            ),
             'parent_id': self.parent_id,
             'hierarchy_type_id': self.hierarchy_type_id,
         }
@@ -366,13 +434,11 @@ class Node(db.Model):
         restore = target.after_data if target.change_type == 'create' else target.before_data
 
         for field, value in restore.items():
-            if field in ('parent_id', 'hierarchy_type_id', 'ref_code'):
+            if field in ('parent_id', 'hierarchy_type_id', 'ref_code', 'status'):
                 continue
-            # Convert types stored as strings in JSON back to Python types
-            if field == 'status' and isinstance(value, str):
-                value = NodeStatus(value)
-            elif field in ('date_start', 'date_end') and isinstance(value, str):
-                from datetime import date
+            if field == 'description_status' and self.portal_published:
+                continue
+            if field in ('date_start', 'date_end', 'access_restricted_until') and isinstance(value, str):
                 value = date.fromisoformat(value)
             setattr(self, field, value)
 
@@ -482,33 +548,31 @@ class IdentifierScheme(db.Model):
     """Admin-managed list of identifier schemes (ARK, Handle, DOI, ISBN, …).
 
     Mirrors the NodeRelationType pattern: one configurable vocabulary per
-    institution, referenced by NodeIdentifier rows.
+    institution, referenced by NodeIdentifier and AgentIdentifier rows.
     """
     __tablename__ = 'identifier_schemes'
 
     id: so.Mapped[int] = so.mapped_column(primary_key=True)
     institution_id: so.Mapped[int] = so.mapped_column(
         sa.ForeignKey('institutions.id', ondelete='CASCADE'))
-    name: so.Mapped[str] = so.mapped_column(sa.String(100))          # e.g. "ARK"
+    name: so.Mapped[str] = so.mapped_column(sa.String(100))
     description: so.Mapped[Optional[str]] = so.mapped_column(sa.String(300), nullable=True)
 
-    # Optional URL template for resolving the identifier, {value} is substituted.
-    # e.g. "https://n2t.net/{value}" or "https://doi.org/{value}"
     url_template: so.Mapped[Optional[str]] = so.mapped_column(sa.String(500), nullable=True)
 
-    # Optional external service endpoint the "fetch" hook POSTs to, to mint a value.
     generator_url: so.Mapped[Optional[str]] = so.mapped_column(sa.String(500), nullable=True)
-    # Auth/content headers sent with the mint request, e.g. {"Authorization": "Bearer …"}
     generator_headers: so.Mapped[Optional[dict]] = so.mapped_column(sa.JSON, nullable=True)
-    # JSON body template. Placeholders {node_id} {ref_code} {title} {target_url} {shoulder}
-    # are substituted. e.g. {"shoulder": "{shoulder}", "target_url": "{target_url}", "label": "{title}"}
     generator_body_template: so.Mapped[Optional[dict]] = so.mapped_column(sa.JSON, nullable=True)
-    # Dot-path to the minted value in the response, e.g. "pid" or "data.identifier"
     generator_response_path: so.Mapped[Optional[str]] = so.mapped_column(sa.String(200), nullable=True)
-    # Fixed shoulder/namespace for this scheme (substituted into {shoulder})
     generator_shoulder: so.Mapped[Optional[str]] = so.mapped_column(sa.String(200), nullable=True)
-    # Template to build the target_url from a node, {ref_code} {node_id} substituted
     target_url_template: so.Mapped[Optional[str]] = so.mapped_column(sa.String(500), nullable=True)
+    agent_target_url_template: so.Mapped[Optional[str]] = so.mapped_column(sa.String(500), nullable=True)
+
+    auto_assign_nodes: so.Mapped[bool] = so.mapped_column(
+        sa.Boolean, default=False, server_default=sa.false())
+    auto_assign_agents: so.Mapped[bool] = so.mapped_column(
+        sa.Boolean, default=False, server_default=sa.false())
+    auto_assign_levels: so.Mapped[Optional[list]] = so.mapped_column(sa.JSON, nullable=True)
 
     is_active: so.Mapped[bool] = so.mapped_column(sa.Boolean, default=True)
     sort_order: so.Mapped[int] = so.mapped_column(sa.Integer, default=0)
@@ -552,10 +616,55 @@ class IdentifierScheme(db.Model):
             'generator_response_path': self.generator_response_path,
             'generator_shoulder': self.generator_shoulder,
             'target_url_template': self.target_url_template,
+            'agent_target_url_template': self.agent_target_url_template,
             'has_generator': bool(self.generator_url),
+            'auto_assign_nodes': self.auto_assign_nodes,
+            'auto_assign_agents': self.auto_assign_agents,
+            'auto_assign_levels': self.auto_assign_levels or [],
             'is_active': self.is_active,
             'sort_order': self.sort_order,
         }
+
+    @classmethod
+    def _find_by_name(cls, institution_id: int, name: str) -> Optional['IdentifierScheme']:
+        return db.session.execute(
+            sa.select(cls).where(
+                cls.institution_id == institution_id,
+                sa.func.lower(cls.name) == name.lower(),
+            )
+        ).scalars().first()
+
+    @classmethod
+    def get_or_create(cls, institution_id: int, name: str,
+                      url_template: Optional[str] = None,
+                      description: Optional[str] = None) -> 'IdentifierScheme':
+        from sqlalchemy.exc import IntegrityError
+
+        name = (name or '').strip()
+        if not name:
+            raise ValueError('Identifier scheme name is required')
+
+        scheme = cls._find_by_name(institution_id, name)
+        if scheme is None:
+            try:
+                with db.session.begin_nested():
+                    scheme = cls(
+                        institution_id=institution_id,
+                        name=name,
+                        description=description,
+                        url_template=url_template,
+                    )
+                    db.session.add(scheme)
+            except IntegrityError:
+                scheme = cls._find_by_name(institution_id, name)
+                if scheme is None:
+                    raise
+
+        if url_template and not scheme.url_template:
+            scheme.url_template = url_template
+
+        db.session.flush()
+        return scheme
 
 
 class NodeIdentifier(db.Model):
