@@ -31,7 +31,7 @@ def serialize_node(node: Node, include_children: bool = True) -> dict:
             'authorized_form': row.authorized_form,
             'agent_type': row.agent_type.value,
             'relation_type': rel or '',
-            'identifier': row.identifier,
+            'identifier': row.primary_identifier,
         })
 
     classifications = []
@@ -83,7 +83,11 @@ def serialize_node(node: Node, include_children: bool = True) -> dict:
 
 
         'metadata_spec': node.metadata_spec or {},
-        'status': node.status.value,
+        'description_status': node.description_status,
+        'access_status': node.access_status,
+        'access_basis': node.access_basis,
+        'access_restricted_until': _date_str(node.access_restricted_until),
+        'portal_published': bool(node.portal_published),
 
 
         'agents': agents,
@@ -104,7 +108,7 @@ def serialize_node(node: Node, include_children: bool = True) -> dict:
     }
 
     if include_children:
-        children = node.children.order_by(Node.local_ref).all()
+        children = node.children.order_by(*Node.sibling_order())
         data['children'] = [
             serialize_node(child, include_children=True)
             for child in children

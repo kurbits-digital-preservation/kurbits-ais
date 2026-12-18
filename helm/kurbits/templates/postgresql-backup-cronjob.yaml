@@ -1,0 +1,140 @@
+{{- if .Values.backup.enabled }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "kurbits.backup.fullname" . }}
+  labels:
+    {{- include "kurbits.labels" . | nindent 4 }}
+    app.kubernetes.io/component: backup
+spec:
+  schedule: {{ .Values.backup.schedule | quote }}
+  {{- with .Values.backup.timeZone }}
+  timeZone: {{ . | quote }}
+  {{- end }}
+  concurrencyPolicy: {{ .Values.backup.concurrencyPolicy }}
+  successfulJobsHistoryLimit: {{ .Values.backup.successfulJobsHistoryLimit }}
+  failedJobsHistoryLimit: {{ .Values.backup.failedJobsHistoryLimit }}
+  jobTemplate:
+    metadata:
+      labels:
+        {{- include "kurbits.labels" . | nindent 8 }}
+        app.kubernetes.io/component: backup
+    spec:
+      backoffLimit: {{ .Values.backup.backoffLimit }}
+      template:
+        metadata:
+          labels:
+            {{- include "kurbits.labels" . | nindent 12 }}
+            app.kubernetes.io/component: backup
+        spec:
+          restartPolicy: OnFailure
+          {{- with .Values.imagePullSecrets }}
+          imagePullSecrets:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.podSecurityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          containers:
+            - name: backup
+              image: {{ include "kurbits.postgresql.image" . }}
+              imagePullPolicy: {{ .Values.postgresql.image.pullPolicy }}
+              env:
+                {{- if .Values.postgresql.enabled }}
+                - name: PGHOST
+                  value: {{ include "kurbits.postgresql.fullname" . }}
+                - name: PGPORT
+                  value: {{ .Values.postgresql.service.port | quote }}
+                - name: PGUSER
+                  value: {{ .Values.postgresql.auth.username | quote }}
+                - name: PGDATABASE
+                  value: {{ .Values.postgresql.auth.database | quote }}
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ include "kurbits.postgresql.secretName" . }}
+                      key: database-password
+                {{- else if .Values.externalDatabase.existingSecret }}
+                - name: DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ .Values.externalDatabase.existingSecret }}
+                      key: {{ .Values.externalDatabase.existingSecretKey }}
+                {{- else }}
+                - name: DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ include "kurbits.appSecretName" . }}
+                      key: DATABASE_URL
+                {{- end }}
+                - name: KEEP
+                  value: {{ .Values.backup.keep | quote }}
+                - name: BACKUP_DIR
+                  value: /backup
+                - name: PREFIX
+                  value: {{ .Values.backup.prefix | quote }}
+              command: ["/bin/bash", "-c"]
+              args:
+                - |
+                  set -euo pipefail
+
+                  ts="$(date +%Y-%m-%d_%H%M%S)"
+                  file="${PREFIX}-${ts}.dump"
+                  path="${BACKUP_DIR}/${file}"
+                  tmp=""
+
+                  cleanup() {
+                    if [ -n "${tmp}" ] && [ -f "${tmp}" ]; then
+                      rm -f -- "${tmp}"
+                    fi
+                  }
+                  trap 'ec=$?; echo "Backup failed at \"${BASH_COMMAND}\" with exit code ${ec}" >&2; cleanup; exit "${ec}"' ERR
+                  trap cleanup EXIT
+
+                  if [ -n "${DATABASE_URL:-}" ]; then
+                    conn="$(printf '%s' "${DATABASE_URL}" | sed -E 's#^postgres(ql)?\+[A-Za-z0-9_]+://#postgresql://#')"
+                    ready_args=(-d "${conn}")
+                    dump_args=(--dbname="${conn}")
+                    echo "Starting backup of external database to ${path}"
+                  else
+                    ready_args=(-h "${PGHOST}" -p "${PGPORT}" -U "${PGUSER}" -d "${PGDATABASE}")
+                    dump_args=(-h "${PGHOST}" -p "${PGPORT}" -U "${PGUSER}" "${PGDATABASE}")
+                    echo "Starting backup of ${PGDATABASE}@${PGHOST}:${PGPORT} to ${path}"
+                  fi
+
+                  pg_dump --version
+                  pg_isready -t 30 "${ready_args[@]}"
+
+                  tmp="$(mktemp -p "${BACKUP_DIR}" "${PREFIX}.XXXXXX")"
+
+                  echo "Running pg_dump..."
+                  TIMEFORMAT="Total elapsed time for creating the dump: %R seconds"
+                  time pg_dump -Fc --no-owner --no-privileges "${dump_args[@]}" > "${tmp}"
+
+                  echo "Verifying dump..."
+                  pg_restore --list "${tmp}" > /dev/null
+
+                  mv -f -- "${tmp}" "${path}"
+
+                  if compgen -G "${BACKUP_DIR}/${PREFIX}-*.dump" > /dev/null; then
+                    ls -1t "${BACKUP_DIR}/${PREFIX}-"*.dump \
+                      | tail -n +$((KEEP + 1)) \
+                      | xargs -r rm -f --
+                  fi
+
+                  echo
+                  echo "Backup successful: $(du -h "${path}" | cut -f1) ${path}"
+                  echo "Backups kept: $(ls -1 "${BACKUP_DIR}/${PREFIX}-"*.dump | wc -l)"
+              resources:
+                {{- toYaml .Values.backup.resources | nindent 16 }}
+              securityContext:
+                {{- toYaml .Values.containerSecurityContext | nindent 16 }}
+              volumeMounts:
+                - name: backup
+                  mountPath: /backup
+          volumes:
+            - name: backup
+              persistentVolumeClaim:
+                claimName: {{ include "kurbits.backup.claimName" . }}
+{{- end }}
