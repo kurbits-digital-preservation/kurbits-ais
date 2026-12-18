@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   Users, Settings, Shield, Pencil, Trash2, BookOpen, Layers,
   X, Save, Plus, ChevronDown, Check, AlertCircle,
-  UserPlus, Building2, Link, Mic, Fingerprint, ListChecks, Printer
+  UserPlus, Building2, Link, Mic, Fingerprint, ListChecks, Printer, UserCog
 } from 'lucide-react'
 import { institutionApi, portalApi } from '@/api'
 import { useAuthStore } from '@/store/auth'
@@ -19,6 +19,8 @@ import RecordsVocabularyTab from './RecordsVocabularyTab'
 import LabelDesigner from './LabelDesigner'
 import { Zap, RefreshCw, Globe } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { useAuthConfig } from '@/hooks/useAuthConfig'
+import AgentFieldsTab from './AgentFieldsTab'
 
 // ─── Constants ────────────────────────────────────────────────────────
 
@@ -95,12 +97,119 @@ function RolePicker({
   )
 }
 
+// ─── Add existing member (SSO) ────────────────────────────────────────
+
+function AddExistingMember({ institutionId, onClose }: { institutionId: number; onClose: () => void }) {
+  const { t } = useTranslation()
+  const queryClient = useQueryClient()
+  const [query, setQuery] = useState('')
+  const [debouncedQ, setDebouncedQ] = useState('')
+  const [role, setRole] = useState('archivist')
+  const [formError, setFormError] = useState('')
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedQ(query.trim()), 300)
+    return () => clearTimeout(timer)
+  }, [query])
+
+  const searchEnabled = debouncedQ.length >= 3
+
+  const { data: hits = [], isFetching } = useQuery({
+    queryKey: ['member-search', debouncedQ],
+    queryFn: () => institutionApi.searchUsers(debouncedQ).then(r => r.data.data),
+    enabled: searchEnabled,
+  })
+
+  const addMutation = useMutation({
+    mutationFn: (userId: number) => institutionApi.addMember(institutionId, userId, role),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['institution-members'] })
+      queryClient.invalidateQueries({ queryKey: ['member-search'] })
+      setFormError('')
+    },
+    onError: (err: any) => {
+      setFormError(err.response?.data?.message ?? t('admin.members.addFailed'))
+    },
+  })
+
+  return (
+    <div className={styles.inviteForm}>
+      <div className={styles.inviteFormTitle}>
+        <UserPlus size={15} /> {t('admin.members.addExistingUser')}
+      </div>
+      <span className="form-hint">{t('admin.members.ssoManaged')}</span>
+
+      {formError && (
+        <div className={styles.formError}>
+          <AlertCircle size={14} /> {formError}
+        </div>
+      )}
+
+      <div className={styles.inviteGrid}>
+        <div className="form-group">
+          <label>{t('admin.members.search')}</label>
+          <input
+            value={query}
+            onChange={e => setQuery(e.target.value)}
+            placeholder={t('admin.members.searchPlaceholder')}
+            autoFocus
+          />
+        </div>
+        <div className="form-group">
+          <label>{t('admin.members.role')}</label>
+          <select value={role} onChange={e => setRole(e.target.value)}>
+            {ROLE_VALUES.map(r => (
+              <option key={r} value={r}>{t(`admin.roles.${ROLE_KEY_MAP[r]}`)} — {t(`admin.roles.${ROLE_KEY_MAP[r]}Desc`)}</option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      {searchEnabled && (
+        <div className={styles.searchResults}>
+          {isFetching && (
+            <div className={styles.searchEmpty}><Spinner size={13} /></div>
+          )}
+          {!isFetching && hits.length === 0 && (
+            <div className={styles.searchEmpty}>{t('admin.members.noResults')}</div>
+          )}
+          {!isFetching && hits.map(hit => (
+            <div key={hit.id} className={styles.searchResult}>
+              <div className={styles.memberInfo}>
+                <div className={styles.memberName}>{hit.username}</div>
+                <span className={styles.memberEmail}>{hit.email}</span>
+              </div>
+              <button
+                className="btn btn-primary btn-sm"
+                disabled={addMutation.isPending}
+                onClick={() => addMutation.mutate(hit.id)}
+              >
+                {addMutation.isPending && addMutation.variables === hit.id
+                  ? <Spinner size={13} />
+                  : <Plus size={13} />}
+                {t('common.add')}
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className={styles.inviteFormActions}>
+        <button className="btn btn-ghost btn-sm" onClick={onClose}>
+          {t('common.close')}
+        </button>
+      </div>
+    </div>
+  )
+}
+
 // ─── Members tab ──────────────────────────────────────────────────────
 
 function MembersTab({ institution }: { institution: any }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const { user } = useAuthStore()
+  const { ssoEnabled } = useAuthConfig()
   const [inviting, setInviting] = useState(false)
   const [form, setForm] = useState({
     username: '', email: '', password: '', role: 'archivist'
@@ -143,7 +252,11 @@ function MembersTab({ institution }: { institution: any }) {
         </button>
       </div>
 
-      {inviting && (
+      {inviting && ssoEnabled && (
+        <AddExistingMember institutionId={institution.id} onClose={() => setInviting(false)} />
+      )}
+
+      {inviting && !ssoEnabled && (
         <div className={styles.inviteForm}>
           <div className={styles.inviteFormTitle}>
             <UserPlus size={15} /> {t('admin.members.createNewUser')}
@@ -592,6 +705,7 @@ export default function InstitutionAdminPage() {
     { key: 'vocabularies', icon: <BookOpen size={14} />, label: t('admin.page.tabs.vocabularies') },
     { key: 'hierarchies',  icon: <Layers size={14} />,   label: t('admin.page.tabs.hierarchies') },
     { key: 'templates',    icon: <Layers size={14} />,   label: t('admin.page.tabs.fieldTemplates') },
+        { key: 'agent-fields', icon: <UserCog size={14} />, label: t('admin.page.tabs.agentFields') },
     { key: 'integrations', icon: <Link size={14} />,     label: t('admin.page.tabs.integrations') },
     { key: 'ai',           icon: <Mic size={14} />,      label: t('admin.page.tabs.transcription') },
     { key: 'identifiers',  icon: <Fingerprint size={14} />, label: t('admin.page.tabs.identifierSchemes') },
@@ -622,6 +736,7 @@ export default function InstitutionAdminPage() {
         {tab === 'vocabularies' && <VocabulariesTab />}
         {tab === 'hierarchies'  && <HierarchyTab />}
         {tab === 'templates'    && <TemplatesTab />}
+        {tab === 'agent-fields' && <AgentFieldsTab />}
         {tab === 'integrations' && <IntegrationsTab />}
         {tab === 'ai'           && (
           <div className={styles.tabContent}>
