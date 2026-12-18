@@ -115,6 +115,7 @@
     "deleteFailed": "Delete failed",
     "tabs": {
       "details": "Details",
+      "overview": "Overview",
       "relations": "Relations",
       "identifiers": "Identifiers",
       "locations": "Locations",
@@ -182,7 +183,7 @@
       "bulkDelete": {
         "title_one": "Delete {{count}} node",
         "title_other": "Delete {{count}} nodes",
-        "warning_one": "This will permanently delete the selected {{count}} node. This cannot be undone.",
+        "warning_one": "This will permanently delete the selected node. This cannot be undone.",
         "warning_other": "This will permanently delete the selected {{count}} nodes. This cannot be undone.",
         "recursiveLabel": "Also delete all descendants recursively",
         "recursiveWarning": "All child nodes at every level will be permanently removed."
@@ -290,6 +291,34 @@
       "filterPlaceholder": "Filter…",
       "noResultsFor": "No results for \"{{search}}\"",
       "noChildren": "No immediate children."
+    },
+    "overview": {
+      "noDescendants": "No records below this one.",
+      "descendants": "Records below",
+      "directChildren": "Directly below",
+      "dateRange": "Date range",
+      "levels": "Content by level",
+      "level": "Level",
+      "direct": "Directly below",
+      "total": "Total",
+      "statusAndAccess": "Description and access",
+      "descriptionStatus": "Description status",
+      "accessStatus": "Access",
+      "portal": "Portal",
+      "published": "In portal",
+      "placement": "Storage",
+      "nothingPlaceable": "No levels below this record can be placed in storage.",
+      "placeableUnits_one": "{{count}} placeable unit",
+      "placeableUnits_other": "{{count}} placeable units",
+      "inStorage": "In storage",
+      "checkedOut": "Checked out",
+      "unplaced": "No location",
+      "digitization": "Digitisation",
+      "objectUnits_one": "{{count}} object",
+      "objectUnits_other": "{{count}} objects",
+      "withRepresentations": "With representation",
+      "nodesWithRepresentations": "Records with representations",
+      "files": "Files"
     },
     "details": {
       "noFieldsYet": "No description fields filled in yet.",
@@ -1284,7 +1313,7 @@
     }
   },
   "search": {
-    "alsoKnownAs": "Även:",
+    "alsoKnownAs": "Also:",
     "resource": "Resource",
     "agent": "Agent",
     "dateRange": "Date range",
@@ -1612,6 +1641,16 @@
       "searchInScheme": "Search in {{scheme}}",
       "openInClassifications": "Open in Classifications",
       "noneAssigned": "No classifications assigned."
+    },
+    "treeClassifications": {
+      "title": "Classifications in tree",
+      "hint": "Classifications used on this record and everything below it, by classification scheme and version.",
+      "none": "Nothing in this tree is classified.",
+      "classificationsCount_one": "{{count}} classification",
+      "classificationsCount_other": "{{count}} classifications",
+      "nodesCount_one": "{{count}} record",
+      "nodesCount_other": "{{count}} records",
+      "showMore": "Show more ({{shown}} of {{total}})"
     },
     "related": {
       "title": "Related resources",

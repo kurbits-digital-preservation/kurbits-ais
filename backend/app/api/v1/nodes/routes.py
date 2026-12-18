@@ -37,6 +37,7 @@ from app.services.identifier_minting import MintError, build_context, mint_value
 from app.models.geo import NodePlace, Tag, PlaceType, TagCategory, node_tags_table
 from app.services.sources import current_lang
 from app.services.sources.node_mapping import finalize_imports
+from app.models.node import natural_sort_key
 
 def _get_node_or_404(node_id: int, institution_id: int):
     node = Node.query.filter_by(id=node_id, institution_id=institution_id).first()
@@ -1590,6 +1591,321 @@ def remove_node_classification(node_id, classification_id):
     db.session.commit()
     return success({'message': 'Classification removed'})
 
+# ─── Overview: statistics and classifications for a subtree ──────────
+
+def _subtree_node_ids(node: Node):
+    tree = sa.select(Node.id).where(Node.id == node.id).cte('subtree', recursive=True)
+    tree = tree.union_all(sa.select(Node.id).where(Node.parent_id == tree.c.id))
+    return sa.select(tree.c.id)
+
+
+def _descendant_node_ids(node: Node):
+    sub = _subtree_node_ids(node).subquery('subtree_ids')
+    return sa.select(sub.c.id).where(sub.c.id != node.id)
+
+
+def _classification_roots(classification_ids):
+    from sqlalchemy.orm import aliased
+
+    parent = aliased(Classification)
+    anc = (
+        sa.select(
+            Classification.id.label('start_id'),
+            Classification.id.label('cur_id'),
+            Classification.parent_id.label('parent_id'),
+            sa.cast(Classification.code, sa.Text).label('path'),
+        )
+        .where(Classification.id.in_(classification_ids))
+        .cte('classification_ancestry', recursive=True)
+    )
+    anc = anc.union_all(
+        sa.select(
+            anc.c.start_id,
+            parent.id,
+            parent.parent_id,
+            sa.cast(parent.code, sa.Text) + '.' + anc.c.path,
+        ).where(parent.id == anc.c.parent_id)
+    )
+    return (
+        sa.select(
+            anc.c.start_id.label('classification_id'),
+            anc.c.cur_id.label('root_id'),
+            anc.c.path.label('full_code'),
+        )
+        .where(anc.c.parent_id.is_(None))
+        .subquery('classification_roots')
+    )
+
+
+def _checkout_location_ids(institution_id: int) -> list[int]:
+    from app.models.location import Location, CHECKOUT_ROOT_CODE
+
+    root_ids = db.session.execute(
+        sa.select(Location.id).where(
+            Location.institution_id == institution_id,
+            Location.code == CHECKOUT_ROOT_CODE,
+            Location.parent_id.is_(None),
+        )
+    ).scalars().all()
+    if not root_ids:
+        return []
+    child_ids = db.session.execute(
+        sa.select(Location.id).where(Location.parent_id.in_(root_ids))
+    ).scalars().all()
+    return [*root_ids, *child_ids]
+
+
+@bp.route('/nodes/<int:node_id>/overview', methods=['GET'])
+@login_required
+def get_node_overview(node_id):
+    from app.models.hierarchy import HierarchyLevel
+    from app.models.representation import NodeRepresentation
+
+    institution_id = current_user.active_institution_id
+    node = _get_node_or_404(node_id, institution_id)
+    if not node:
+        return error('Node not found', 404)
+
+    desc_ids = _descendant_node_ids(node)
+
+    def flag(condition):
+        return sa.func.sum(sa.case((condition, 1), else_=0))
+
+    checkout_ids = _checkout_location_ids(institution_id)
+    checked_out_cond = Node.current_location_id.in_(checkout_ids) if checkout_ids else sa.false()
+
+    rep_nodes = (
+        sa.select(NodeRepresentation.node_id.label('node_id'))
+        .where(NodeRepresentation.node_id.in_(desc_ids))
+        .distinct()
+        .subquery('rep_nodes')
+    )
+
+    level_rows = db.session.execute(
+        sa.select(
+            Node.hierarchy_type_id,
+            Node.level_of_description,
+            sa.func.count(Node.id).label('total'),
+            flag(Node.parent_id == node.id).label('direct'),
+            flag(Node.current_location_id.isnot(None)).label('placed'),
+            flag(checked_out_cond).label('checked_out'),
+            flag(rep_nodes.c.node_id.isnot(None)).label('with_representations'),
+        )
+        .outerjoin(rep_nodes, rep_nodes.c.node_id == Node.id)
+        .where(Node.id.in_(desc_ids))
+        .group_by(Node.hierarchy_type_id, Node.level_of_description)
+    ).all()
+
+    ht_ids = {r.hierarchy_type_id for r in level_rows}
+    hierarchy_levels = {}
+    if ht_ids:
+        for lv in db.session.execute(
+            sa.select(HierarchyLevel).where(HierarchyLevel.hierarchy_type_id.in_(ht_ids))
+        ).scalars().all():
+            hierarchy_levels[(lv.hierarchy_type_id, lv.name.lower())] = lv
+
+    levels: dict[str, dict] = {}
+    placement = {'placeable': 0, 'placed': 0, 'checked_out': 0}
+    digitization = {'objects': 0, 'objects_with_representations': 0, 'nodes_with_representations': 0}
+
+    for r in level_rows:
+        name = r.level_of_description or '—'
+        lv = hierarchy_levels.get((r.hierarchy_type_id, name.lower()))
+        sort_order = lv.sort_order if lv else 999
+        total = int(r.total or 0)
+        placed = int(r.placed or 0)
+        checked_out = int(r.checked_out or 0)
+        with_reps = int(r.with_representations or 0)
+
+        entry = levels.setdefault(name.lower(), {
+            'level': name, 'sort_order': sort_order, 'direct': 0, 'total': 0,
+        })
+        entry['sort_order'] = min(entry['sort_order'], sort_order)
+        entry['direct'] += int(r.direct or 0)
+        entry['total'] += total
+
+        digitization['nodes_with_representations'] += with_reps
+        if lv and lv.can_have_location:
+            placement['placeable'] += total
+            placement['placed'] += placed
+            placement['checked_out'] += checked_out
+        if lv and lv.is_object_level:
+            digitization['objects'] += total
+            digitization['objects_with_representations'] += with_reps
+
+    placement['unplaced'] = placement['placeable'] - placement['placed']
+    placement['in_storage'] = placement['placed'] - placement['checked_out']
+
+    def grouped(column, keys: list[str]) -> dict[str, int]:
+        result = {k: 0 for k in keys}
+        for value, n in db.session.execute(
+            sa.select(column, sa.func.count(Node.id))
+            .where(Node.id.in_(desc_ids))
+            .group_by(column)
+        ).all():
+            if value is not None:
+                result[str(value)] = int(n)
+        return result
+
+    summary = db.session.execute(
+        sa.select(
+            flag(Node.portal_published.is_(True)).label('published'),
+            sa.func.min(Node.date_start).label('date_start'),
+            sa.func.max(sa.func.coalesce(Node.date_end, Node.date_start)).label('date_end'),
+        ).where(Node.id.in_(desc_ids))
+    ).one()
+
+    digitization['files'] = db.session.execute(
+        sa.select(sa.func.count(NodeAttachment.id)).where(NodeAttachment.node_id.in_(desc_ids))
+    ).scalar() or 0
+
+    level_list = sorted(levels.values(), key=lambda e: (e['sort_order'], e['level'].lower()))
+
+    return success({
+        'descendant_count': sum(e['total'] for e in level_list),
+        'child_count': sum(e['direct'] for e in level_list),
+        'levels': [{'level': e['level'], 'direct': e['direct'], 'total': e['total']} for e in level_list],
+        'description_status': grouped(Node.description_status, DESCRIPTION_STATUSES),
+        'access_status': grouped(Node.access_status, ACCESS_STATUSES),
+        'portal_published': int(summary.published or 0),
+        'placement': placement,
+        'digitization': digitization,
+        'date_range': {
+            'start': summary.date_start.isoformat() if summary.date_start else None,
+            'end': summary.date_end.isoformat() if summary.date_end else None,
+        },
+    })
+
+
+@bp.route('/nodes/<int:node_id>/tree-classifications', methods=['GET'])
+@login_required
+def get_tree_classification_schemes(node_id):
+    institution_id = current_user.active_institution_id
+    node = _get_node_or_404(node_id, institution_id)
+    if not node:
+        return error('Node not found', 404)
+
+    cna = classification_node_association
+    subtree = _subtree_node_ids(node)
+    used_ids = sa.select(cna.c.classification_id).where(cna.c.node_id.in_(subtree)).distinct()
+    roots = _classification_roots(used_ids)
+
+    rows = db.session.execute(
+        sa.select(
+            roots.c.root_id,
+            sa.func.count(sa.distinct(cna.c.classification_id)).label('classification_count'),
+            sa.func.count(sa.distinct(cna.c.node_id)).label('node_count'),
+        )
+        .select_from(cna)
+        .join(roots, roots.c.classification_id == cna.c.classification_id)
+        .where(cna.c.node_id.in_(subtree))
+        .group_by(roots.c.root_id)
+    ).all()
+    if not rows:
+        return success([])
+
+    counts = {r.root_id: r for r in rows}
+    root_objs = Classification.query.filter(
+        Classification.id.in_(counts.keys()),
+        Classification.institution_id == institution_id,
+    ).all()
+
+    result = [{
+        'root_id': c.id,
+        'name': c.name,
+        'code': c.code,
+        'version': c.version,
+        'version_label': c.version_label,
+        'status': c.status,
+        'hierarchy_type': c.hierarchy_type.name if c.hierarchy_type else None,
+        'classification_count': counts[c.id].classification_count,
+        'node_count': counts[c.id].node_count,
+    } for c in root_objs]
+
+    result.sort(key=lambda s: (
+        (s['hierarchy_type'] or '').lower(),
+        s['name'].lower(),
+        natural_sort_key(s['version_label'] or s['code']),
+    ))
+    return success(result)
+
+
+@bp.route('/nodes/<int:node_id>/tree-classifications/<int:root_id>', methods=['GET'])
+@login_required
+def get_tree_classifications_in_scheme(node_id, root_id):
+    institution_id = current_user.active_institution_id
+    node = _get_node_or_404(node_id, institution_id)
+    if not node:
+        return error('Node not found', 404)
+
+    root = Classification.query.filter_by(id=root_id, institution_id=institution_id).first()
+    if not root or root.parent_id is not None:
+        return error('Classification scheme not found', 404)
+
+    cna = classification_node_association
+    subtree = _subtree_node_ids(node)
+    usage = (
+        sa.select(
+            cna.c.classification_id.label('classification_id'),
+            sa.func.count(cna.c.node_id).label('node_count'),
+        )
+        .where(cna.c.node_id.in_(subtree))
+        .group_by(cna.c.classification_id)
+        .subquery('tree_usage')
+    )
+    roots = _classification_roots(sa.select(usage.c.classification_id))
+
+    rows = db.session.execute(
+        sa.select(Classification, roots.c.full_code, usage.c.node_count)
+        .join(roots, roots.c.classification_id == Classification.id)
+        .join(usage, usage.c.classification_id == Classification.id)
+        .where(roots.c.root_id == root_id)
+    ).all()
+
+    items = [{
+        'id': c.id,
+        'name': c.name,
+        'code': c.code,
+        'full_code': full_code,
+        'level_name': c.level_name,
+        'status': c.status,
+        'node_count': node_count,
+    } for c, full_code, node_count in rows]
+
+    items.sort(key=lambda i: natural_sort_key(i['full_code']))
+    return success(items)
+
+
+@bp.route('/nodes/<int:node_id>/tree-classifications/classification/<int:classification_id>/nodes',
+          methods=['GET'])
+@login_required
+def get_tree_classification_nodes(node_id, classification_id):
+    institution_id = current_user.active_institution_id
+    node = _get_node_or_404(node_id, institution_id)
+    if not node:
+        return error('Node not found', 404)
+
+    c = Classification.query.filter_by(id=classification_id, institution_id=institution_id).first()
+    if not c:
+        return error('Classification not found', 404)
+
+    page = request.args.get('page', 1, type=int)
+    per_page = min(request.args.get('per_page', 25, type=int), 100)
+
+    cna = classification_node_association
+    paginated = db.paginate(
+        sa.select(Node)
+        .where(
+            Node.id.in_(_subtree_node_ids(node)),
+            Node.id.in_(sa.select(cna.c.node_id).where(cna.c.classification_id == classification_id)),
+        )
+        .order_by(Node.ref_code),
+        page=page, per_page=per_page, error_out=False,
+    )
+    return success(
+        [serialize_node_stub(n) for n in paginated.items],
+        meta={'page': paginated.page, 'total': paginated.total, 'pages': paginated.pages},
+    )
 
 def _serialize_node_relation_type(rt) -> dict:
     return {
