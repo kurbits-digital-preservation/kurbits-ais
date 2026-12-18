@@ -639,7 +639,9 @@
         "institution": "Institution",
         "parent_ref_code": "Överordnad referenskod",
         "parent_title": "Överordnad titel",
-        "parent_date": "Överordnat datumintervall"
+        "parent_date": "Överordnat datumintervall",
+        "level_title": "Titel på nivå",
+        "level_code": "Kod på nivå"
       },
       "placeholders": {
         "ref_code": "{Referenskod}",
@@ -651,7 +653,9 @@
         "institution": "{Institution}",
         "parent_ref_code": "{Överordnad referenskod}",
         "parent_title": "{Överordnad titel}",
-        "parent_date": "{Överordnat datumintervall}"
+        "parent_date": "{Överordnat datumintervall}",
+        "level_title": "{Titel: {{level}}}",
+        "level_code": "{Kod: {{level}}}"
       },
       "text": "Text",
       "newLabelName": "Ny etikett",
@@ -674,7 +678,10 @@
       "fontSize": "Teckenstorlek (pt)",
       "colour": "Färg",
       "encodesField": "Kodar fält",
-      "rotation": "Rotation"
+      "rotation": "Rotation",
+      "levelFields": "Nivåfält",
+      "levelLabel": "Nivå",
+      "levelHint": "Hämtas från närmaste post med denna nivå, från posten själv och uppåt. Tomt om nivån saknas."
     },
     "hierarchy": {
       "entityTypes": {

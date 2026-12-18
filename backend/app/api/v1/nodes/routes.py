@@ -2599,10 +2599,76 @@ def list_all_flags():
     })
 
 
+# ─── Labels ───────────────────────────────────────────────────────────
+
+def _label_ancestry(nodes: list) -> dict[int, list[dict]]:
+    """Chain from root to node (inclusive) for each node, loaded one tree
+    level at a time for all nodes together."""
+    def entry(node_id, parent_id, level, title, local_ref, ref_code):
+        return {
+            'id': node_id, 'parent_id': parent_id, 'level': level or '',
+            'title': title or '', 'local_ref': local_ref or '', 'ref_code': ref_code or '',
+        }
+
+    info = {
+        n.id: entry(n.id, n.parent_id, n.level_of_description, n.title, n.local_ref, n.ref_code)
+        for n in nodes
+    }
+    pending = {e['parent_id'] for e in info.values() if e['parent_id'] and e['parent_id'] not in info}
+    while pending:
+        rows = db.session.execute(
+            sa.select(
+                Node.id, Node.parent_id, Node.level_of_description,
+                Node.title, Node.local_ref, Node.ref_code,
+            ).where(Node.id.in_(pending))
+        ).all()
+        for r in rows:
+            info[r.id] = entry(r.id, r.parent_id, r.level_of_description, r.title, r.local_ref, r.ref_code)
+        pending = {r.parent_id for r in rows if r.parent_id and r.parent_id not in info}
+
+    chains: dict[int, list[dict]] = {}
+    for n in nodes:
+        chain, current, seen = [], n.id, set()
+        while current and current in info and current not in seen:
+            seen.add(current)
+            chain.append(info[current])
+            current = info[current]['parent_id']
+        chains[n.id] = list(reversed(chain))
+    return chains
+
+
+def _build_label_data(node, inst_name: str, copies: int, chain: list[dict]):
+    from app.labels import LabelData
+
+    location_path = None
+    if node.current_location_id:
+        loc = db.session.get(Location, node.current_location_id)
+        if loc:
+            location_path = loc.get_full_path()
+
+    parent = node.parent if node.parent_id else None
+    return LabelData(
+        ref_code=node.ref_code or node.local_ref,
+        title=node.title,
+        level=node.level_of_description or '',
+        local_ref=node.local_ref or '',
+        date_from=node.date_start.strftime('%Y') if node.date_start else None,
+        date_to=node.date_end.strftime('%Y') if node.date_end else None,
+        institution_name=inst_name,
+        location_path=location_path,
+        parent_ref_code=(parent.ref_code or parent.local_ref) if parent else None,
+        parent_title=parent.title if parent else None,
+        parent_date_from=parent.date_start.strftime('%Y') if parent and parent.date_start else None,
+        parent_date_to=parent.date_end.strftime('%Y') if parent and parent.date_end else None,
+        copies=copies,
+        ancestors=chain,
+    )
+
+
 @bp.route('/nodes/labels', methods=['POST'])
 @login_required
 def print_labels():
-    from app.labels import generate_label_pdf, LabelData
+    from app.labels import generate_label_pdf
 
     institution_id = current_user.active_institution_id
     data = request.get_json(silent=True) or {}
@@ -2641,30 +2707,8 @@ def print_labels():
     institution = db.session.get(Institution, institution_id)
     inst_name = institution.name if institution else ''
 
-    labels = []
-    for node in nodes:
-        location_path = None
-        if node.current_location_id:
-            loc = db.session.get(Location, node.current_location_id)
-            if loc:
-                location_path = loc.get_full_path()
-
-        parent = node.parent if node.parent_id else None
-        labels.append(LabelData(
-            ref_code=node.ref_code or node.local_ref,
-            title=node.title,
-            level=node.level_of_description or '',
-            local_ref=node.local_ref or '',
-            date_from=node.date_start.strftime('%Y') if node.date_start else None,
-            date_to=node.date_end.strftime('%Y') if node.date_end else None,
-            institution_name=inst_name,
-            location_path=location_path,
-            parent_ref_code=(parent.ref_code or parent.local_ref) if parent else None,
-            parent_title=parent.title if parent else None,
-            parent_date_from=parent.date_start.strftime('%Y') if parent and parent.date_start else None,
-            parent_date_to=parent.date_end.strftime('%Y') if parent and parent.date_end else None,
-            copies=copies,
-        ))
+    chains = _label_ancestry(nodes)
+    labels = [_build_label_data(node, inst_name, copies, chains[node.id]) for node in nodes]
 
     try:
         pdf_bytes = generate_label_pdf(labels, format_key=fmt, template_elements=template_elements)
@@ -2676,6 +2720,50 @@ def print_labels():
     response.headers['Content-Type'] = 'application/pdf'
     response.headers['Content-Disposition'] = 'inline; filename="labels.pdf"'
     return response
+
+
+@bp.route('/nodes/<int:node_id>/label-preview', methods=['GET'])
+@login_required
+def get_label_preview(node_id):
+    from app.labels import label_sample
+
+    institution_id = current_user.active_institution_id
+    node = _get_node_or_404(node_id, institution_id)
+    if not node:
+        return error('Node not found', 404)
+
+    institution = db.session.get(Institution, institution_id)
+    chain = _label_ancestry([node])[node.id]
+    label = _build_label_data(node, institution.name if institution else '', 1, chain)
+    return success(label_sample(label))
+
+
+@bp.route('/nodes/label-levels', methods=['GET'])
+@login_required
+def get_label_levels():
+    from app.models.hierarchy import HierarchyType, HierarchyLevel, HierarchyEntityType
+
+    institution_id = current_user.active_institution_id
+    if not institution_id:
+        return error('No active institution', 400)
+
+    rows = db.session.execute(
+        sa.select(HierarchyLevel.name, sa.func.min(HierarchyLevel.sort_order).label('sort_order'))
+        .join(HierarchyType, HierarchyLevel.hierarchy_type_id == HierarchyType.id)
+        .where(
+            HierarchyType.institution_id == institution_id,
+            HierarchyType.entity_type == HierarchyEntityType.RESOURCE,
+        )
+        .group_by(HierarchyLevel.name)
+    ).all()
+
+    levels: dict[str, tuple[int, str]] = {}
+    for name, sort_order in rows:
+        key = name.strip().lower()
+        if key not in levels or sort_order < levels[key][0]:
+            levels[key] = (sort_order, name)
+
+    return success([name for _, name in sorted(levels.values(), key=lambda v: (v[0], v[1].lower()))])
 
 
 @bp.route('/nodes/<int:node_id>/finding-aid', methods=['GET'])

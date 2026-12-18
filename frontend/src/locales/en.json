@@ -639,7 +639,9 @@
         "institution": "Institution",
         "parent_ref_code": "Parent ref code",
         "parent_title": "Parent title",
-        "parent_date": "Parent date range"
+        "parent_date": "Parent date range",
+        "level_title": "Title at level",
+        "level_code": "Code at level"
       },
       "placeholders": {
         "ref_code": "{Reference code}",
@@ -651,7 +653,9 @@
         "institution": "{Institution}",
         "parent_ref_code": "{Parent ref code}",
         "parent_title": "{Parent title}",
-        "parent_date": "{Parent date range}"
+        "parent_date": "{Parent date range}",
+        "level_title": "{Title: {{level}}}",
+        "level_code": "{Code: {{level}}}"
       },
       "text": "Text",
       "newLabelName": "New label",
@@ -674,7 +678,10 @@
       "fontSize": "Font size (pt)",
       "colour": "Colour",
       "encodesField": "Encodes field",
-      "rotation": "Rotation"
+      "rotation": "Rotation",
+      "levelFields": "Level fields",
+      "levelLabel": "Level",
+      "levelHint": "Taken from the nearest record at this level, from the record itself upwards. Empty if the level is missing."
     },
     "hierarchy": {
       "entityTypes": {

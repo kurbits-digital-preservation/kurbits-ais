@@ -187,6 +187,12 @@ export const nodesApi = {
     ),
   overview: (nodeId: number) =>
     api.get<{ status: string; data: any }>(`/nodes/${nodeId}/overview`),
+
+      labelPreview: (nodeId: number) =>
+    api.get<{ status: string; data: Record<string, string> }>(`/nodes/${nodeId}/label-preview`),
+
+  labelLevels: () =>
+    api.get<{ status: string; data: string[] }>('/nodes/label-levels'),
 }
 
 // ─── Agents ──────────────────────────────────────────────────────────
