@@ -12,13 +12,14 @@ import styles from './LabelDesigner.module.css'
 // Physical label dimensions (mm) — must match labels.FORMATS on the backend.
 // Display labels are resolved via printLabels.formats.<key> (shared with PrintLabelsButton).
 const FORMAT_DIMS: Record<string, { w: number; h: number }> = {
-  standard_90x45:       { w: 90,  h: 44.5 },
-  avery_l7163:          { w: 99.1, h: 38.1 },
-  avery_l7160:          { w: 63.5, h: 38.1 },
-  box_portrait_70x100:  { w: 70,  h: 100 },
-  spine_portrait_40x150:{ w: 40,  h: 150 },
-  single:               { w: 190, h: 277 },
-  single_portrait:      { w: 190, h: 277 },
+  standard_90x45:          { w: 90,   h: 44.5 },
+  standard_90x45_portrait: { w: 44.5, h: 90 },
+  avery_l7163:             { w: 99.1, h: 38.1 },
+  avery_l7160:             { w: 63.5, h: 38.1 },
+  box_portrait_70x100:     { w: 70,   h: 100 },
+  spine_portrait_40x150:   { w: 40,   h: 150 },
+  single:                  { w: 190,  h: 277 },
+  single_portrait:         { w: 190,  h: 277 },
 }
 
 const FIELD_KEYS = [

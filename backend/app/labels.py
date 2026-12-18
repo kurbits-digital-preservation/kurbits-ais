@@ -4,7 +4,7 @@ Label PDF generator for archival boxes and volumes.
 from __future__ import annotations
 
 import io
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Optional
 
 from reportlab.lib import colors
@@ -21,6 +21,7 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.lib.utils import simpleSplit
 
 
+PT = 0.352778 * mm
 
 
 @dataclass
@@ -36,6 +37,8 @@ class LabelFormat:
     margin_top: float
     gap_h: float
     gap_v: float
+    rotate: int = 0
+    layout: str = 'default'
 
 
 FORMATS: dict[str, LabelFormat] = {
@@ -60,6 +63,19 @@ FORMATS: dict[str, LabelFormat] = {
         margin_left=15 * mm,
         margin_top=15 * mm,
         gap_h=0, gap_v=0,
+    ),
+    'standard_90x45_portrait': LabelFormat(
+        name='Standard arkivetikett, stående (12 per ark, 45×90 mm)',
+        page_width=210 * mm,
+        page_height=297 * mm,
+        label_width=90 * mm,
+        label_height=44.5 * mm,
+        cols=2, rows=6,
+        margin_left=15 * mm,
+        margin_top=15 * mm,
+        gap_h=0, gap_v=0,
+        rotate=90,
+        layout='portrait',
     ),
     'avery_l7163': LabelFormat(
         name='Avery L7163 (14 per ark, 99×38 mm)',
@@ -120,6 +136,14 @@ FORMATS: dict[str, LabelFormat] = {
         gap_h=0, gap_v=0,
     ),
 }
+
+
+def content_format(fmt: LabelFormat) -> LabelFormat:
+    """The label as the content sees it: width and height swapped when the
+    content is rotated a quarter turn on the sheet."""
+    if fmt.rotate % 180 == 90:
+        return replace(fmt, label_width=fmt.label_height, label_height=fmt.label_width)
+    return fmt
 
 
 
@@ -307,6 +331,149 @@ def _draw_label(c: canvas.Canvas, label: LabelData, fmt: LabelFormat,
     c.drawRightString(x + w - pad, y + 1 * mm, label.institution_name)
 
 
+# ── Narrow portrait layout (built-in) ────────────────────────────────
+
+def _fit_font_size(text: str, font: str, max_size: float, min_size: float, width: float) -> float:
+    size = max_size
+    while size > min_size and pdfmetrics.stringWidth(text, font, size) > width:
+        size -= 0.5
+    return size
+
+
+def _split_ref_code(text: str, font: str, size: float, width: float) -> list[str]:
+    """Break a reference code at '/' so each line fits; codes have no spaces."""
+    parts = text.split('/')
+    lines: list[str] = []
+    current = ''
+    for i, part in enumerate(parts):
+        piece = part if i == 0 else '/' + part
+        if current and pdfmetrics.stringWidth(current + piece, font, size) > width:
+            lines.append(current)
+            current = piece
+        else:
+            current += piece
+    if current:
+        lines.append(current)
+    return lines
+
+
+def _truncate(text: str, font: str, size: float, width: float) -> str:
+    if pdfmetrics.stringWidth(text, font, size) <= width:
+        return text
+    while text and pdfmetrics.stringWidth(text + '…', font, size) > width:
+        text = text[:-1]
+    return text + '…'
+
+
+def _draw_label_portrait(c: canvas.Canvas, label: LabelData, fmt: LabelFormat,
+                         x: float, y: float) -> None:
+    """Built-in layout for narrow, tall labels (e.g. 45×90 mm)."""
+    w = fmt.label_width
+    h = fmt.label_height
+    pad = 3 * mm
+    inner_w = w - 2 * pad
+    ink = colors.HexColor('#1a1a2e')
+
+    c.setStrokeColor(colors.HexColor('#cccccc'))
+    c.setLineWidth(0.3)
+    c.rect(x, y, w, h)
+
+    ref_font = 'Helvetica-Bold'
+    ref_size = _fit_font_size(label.ref_code, ref_font, 14, 8, inner_w)
+    ref_lines = (
+        [label.ref_code]
+        if pdfmetrics.stringWidth(label.ref_code, ref_font, ref_size) <= inner_w
+        else _split_ref_code(label.ref_code, ref_font, ref_size, inner_w)[:3]
+    )
+    ref_line_h = ref_size * PT * 1.2
+    level_size = 6.5
+    band_h = pad + len(ref_lines) * ref_line_h + 1 * mm + level_size * PT + pad * 0.8
+
+    c.setFillColor(ink)
+    c.rect(x, y + h - band_h, w, band_h, fill=1, stroke=0)
+
+    c.setFillColor(colors.white)
+    c.setFont(ref_font, ref_size)
+    ty = y + h - pad - ref_size * PT
+    for line in ref_lines:
+        c.drawString(x + pad, ty, line)
+        ty -= ref_line_h
+
+    c.setFont('Helvetica', level_size)
+    c.drawString(x + pad, ty - 0.5 * mm + (ref_line_h - ref_size * PT), (label.level or '').upper())
+
+    barcode_h = 10 * mm
+    inst_size = 5
+    bottom_reserved = pad + barcode_h + 2 * mm + inst_size * PT
+
+    content_top = y + h - band_h - pad
+    content_bottom = y + bottom_reserved
+
+    c.setFillColor(ink)
+    title_font, title_size = 'Helvetica-Bold', 9
+    title_line_h = title_size * PT * 1.3
+    title_lines = simpleSplit(label.title or '', title_font, title_size, inner_w)
+    c.setFont(title_font, title_size)
+    cursor = content_top
+    max_title_lines = 7
+    for i, line in enumerate(title_lines[:max_title_lines]):
+        if cursor - title_line_h < content_bottom:
+            break
+        if i == max_title_lines - 1 and len(title_lines) > max_title_lines:
+            line = _truncate(line + '…', title_font, title_size, inner_w)
+        cursor -= title_line_h
+        c.drawString(x + pad, cursor + (title_line_h - title_size * PT) / 2, line)
+
+    cursor -= 2 * mm
+    meta_size = 7
+    meta_line_h = meta_size * PT * 1.4
+    c.setFillColor(colors.HexColor('#555555'))
+    c.setFont('Helvetica', meta_size)
+    for text in (label.date_string, f'Ref: {label.local_ref}' if label.local_ref else ''):
+        if not text or cursor - meta_line_h < content_bottom:
+            continue
+        cursor -= meta_line_h
+        c.drawString(x + pad, cursor, _truncate(text, 'Helvetica', meta_size, inner_w))
+
+    if label.location_path:
+        c.setFont('Helvetica-Oblique', meta_size - 0.5)
+        loc_lines = simpleSplit(label.location_path, 'Helvetica-Oblique', meta_size - 0.5, inner_w)
+        for i, line in enumerate(loc_lines[:2]):
+            if cursor - meta_line_h < content_bottom:
+                break
+            if i == 1 and len(loc_lines) > 2:
+                line = _truncate(line + '…', 'Helvetica-Oblique', meta_size - 0.5, inner_w)
+            cursor -= meta_line_h
+            c.drawString(x + pad, cursor, line)
+
+    barcode_y = y + pad + inst_size * PT + 1 * mm
+    try:
+        barcode = code128.Code128(
+            label.ref_code,
+            barHeight=barcode_h,
+            barWidth=0.4,
+            quiet=False,
+            humanReadable=False,
+        )
+        if barcode.width > inner_w:
+            c.saveState()
+            c.translate(x + pad, barcode_y)
+            c.scale(inner_w / barcode.width, 1)
+            barcode.drawOn(c, 0, 0)
+            c.restoreState()
+        else:
+            barcode.drawOn(c, x + pad + (inner_w - barcode.width) / 2, barcode_y)
+    except Exception:
+        c.setFont('Helvetica-Bold', 8)
+        c.setFillColor(colors.black)
+        c.drawCentredString(x + w / 2, barcode_y + barcode_h / 2, label.ref_code)
+
+    c.setFont('Helvetica', inst_size)
+    c.setFillColor(colors.HexColor('#aaaaaa'))
+    c.drawRightString(x + w - pad, y + 1.5 * mm,
+                      _truncate(label.institution_name or '', 'Helvetica', inst_size, inner_w))
+
+
 
 
 def _field_value(label, field):
@@ -441,6 +608,37 @@ def render_template(c, label, fmt, x, y, elements):
             c.restoreState()
 
 
+# ── Slot drawing (handles rotated formats) ───────────────────────────
+
+def _draw_slot(c: canvas.Canvas, label: LabelData, fmt: LabelFormat,
+               x: float, y: float, template_elements=None) -> None:
+    """Draw one label into its slot on the sheet. For rotated formats the
+    canvas is turned so the content is laid out in its own upright frame."""
+    rotation = fmt.rotate % 360
+    cfmt = content_format(fmt)
+
+    c.saveState()
+    if rotation == 90:
+        c.translate(x + fmt.label_width, y)
+        c.rotate(90)
+    elif rotation == 180:
+        c.translate(x + fmt.label_width, y + fmt.label_height)
+        c.rotate(180)
+    elif rotation == 270:
+        c.translate(x, y + fmt.label_height)
+        c.rotate(270)
+    else:
+        c.translate(x, y)
+
+    if template_elements:
+        render_template(c, label, cfmt, 0, 0, template_elements)
+    elif cfmt.layout == 'portrait':
+        _draw_label_portrait(c, label, cfmt, 0, 0)
+    else:
+        _draw_label(c, label, cfmt, 0, 0)
+    c.restoreState()
+
+
 
 
 def generate_label_pdf(labels: list[LabelData], format_key: str = 'avery_l7163',
@@ -479,10 +677,7 @@ def generate_label_pdf(labels: list[LabelData], format_key: str = 'avery_l7163',
             y_from_top = fmt.margin_top + row * (fmt.label_height + fmt.gap_v)
             y = fmt.page_height - y_from_top - fmt.label_height
 
-            if template_elements:
-                render_template(c, label, fmt, x, y, template_elements)
-            else:
-                _draw_label(c, label, fmt, x, y)
+            _draw_slot(c, label, fmt, x, y, template_elements)
 
     c.save()
     return buf.getvalue()

@@ -437,6 +437,7 @@
   "printLabels": {
     "formats": {
       "standard_90x45": "Standard archive label (12/sheet, 90×45 mm)",
+      "standard_90x45_portrait": "Standard archive label, portrait (12/sheet, 45×90 mm)",
       "avery_l7163": "Avery L7163 (14/sheet, 99×38 mm)",
       "avery_l7160": "Avery L7160 (21/sheet, 64×38 mm)",
       "box_portrait_70x100": "Archive box (6/sheet, 70×100 mm)",
