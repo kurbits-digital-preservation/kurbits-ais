@@ -290,7 +290,9 @@
       "content": "Innehåll",
       "filterPlaceholder": "Filtrera…",
       "noResultsFor": "Inga resultat för \"{{search}}\"",
-      "noChildren": "Inga direkt underordnade poster."
+      "noChildren": "Inga direkt underordnade poster.",
+      "checkedOut": "Utcheckad",
+      "checkedOutTo": "Utcheckad till {{place}}"
     },
     "overview": {
       "noDescendants": "Inga underliggande poster.",

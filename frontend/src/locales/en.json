@@ -290,7 +290,9 @@
       "content": "Content",
       "filterPlaceholder": "Filter…",
       "noResultsFor": "No results for \"{{search}}\"",
-      "noChildren": "No immediate children."
+      "noChildren": "No immediate children.",
+      "checkedOut": "Checked out",
+      "checkedOutTo": "Checked out to {{place}}"
     },
     "overview": {
       "noDescendants": "No records below this one.",

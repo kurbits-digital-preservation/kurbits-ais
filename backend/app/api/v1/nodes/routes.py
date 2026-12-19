@@ -46,6 +46,17 @@ def _get_node_or_404(node_id: int, institution_id: int):
     return node
 
 
+def _tree_stubs(nodes) -> list[dict]:
+    with_children = compute_has_children(nodes)
+    locations = _location_summaries(n.current_location_id for n in nodes)
+    items = []
+    for n in nodes:
+        item = serialize_node_stub(n, has_children=n.id in with_children)
+        item['location'] = locations.get(n.current_location_id)
+        items.append(item)
+    return items
+
+
 @bp.route('/nodes/tree', methods=['GET'])
 @login_required
 def get_tree():
@@ -63,10 +74,7 @@ def get_tree():
         query = query.where(Node.description_status == DescriptionStatus.FINAL.value)
 
     roots = db.session.execute(query.order_by(*Node.sibling_order())).scalars().all()
-    with_children = compute_has_children(roots)
-    return success([
-        serialize_node_stub(n, has_children=n.id in with_children) for n in roots
-    ])
+    return success(_tree_stubs(roots))
 
 
 @bp.route('/nodes/<int:node_id>/children', methods=['GET'])
@@ -90,11 +98,9 @@ def get_children(node_id):
     children_q = children_q.order_by(*Node.sibling_order())
 
     paginated = db.paginate(children_q, page=page, per_page=per_page, error_out=False)
-    with_children = compute_has_children(paginated.items)
 
     return success(
-        [serialize_node_stub(c, has_children=c.id in with_children)
-         for c in paginated.items],
+        _tree_stubs(paginated.items),
         meta={
             'page': paginated.page,
             'per_page': per_page,
@@ -144,10 +150,7 @@ def reorder_children(node_id):
         db.session.commit()
 
     ordered = [by_id[i] for i in node_ids]
-    with_children = compute_has_children(ordered)
-    return success([
-        serialize_node_stub(c, has_children=c.id in with_children) for c in ordered
-    ])
+    return success(_tree_stubs(ordered))
 
 
 @bp.route('/nodes/<int:node_id>/children/order', methods=['DELETE'])
@@ -176,6 +179,51 @@ def reset_children_order(node_id):
         )
     db.session.commit()
     return success({'reset': result.rowcount})
+
+
+def _location_summaries(location_ids) -> dict[int, dict]:
+    from app.models.location import CHECKOUT_ROOT_CODE
+
+    ids = {i for i in location_ids if i}
+    if not ids:
+        return {}
+
+    locations: dict[int, Location] = {}
+    pending = set(ids)
+    while pending:
+        rows = db.session.execute(
+            sa.select(Location).where(Location.id.in_(pending))
+        ).scalars().all()
+        for loc in rows:
+            locations[loc.id] = loc
+        pending = {
+            loc.parent_id for loc in rows
+            if loc.parent_id and loc.parent_id not in locations
+        }
+
+    def chain(loc_id: int) -> list:
+        result = []
+        current = locations.get(loc_id)
+        while current is not None:
+            result.append(current)
+            current = locations.get(current.parent_id) if current.parent_id else None
+        return list(reversed(result))
+
+    summaries = {}
+    for loc_id in ids:
+        path = chain(loc_id)
+        if not path:
+            continue
+        loc = path[-1]
+        checked_out = path[0].code == CHECKOUT_ROOT_CODE and path[0].parent_id is None
+        summaries[loc_id] = {
+            'id': loc.id,
+            'name': loc.name,
+            'code': None if checked_out else loc.code,
+            'path': ' / '.join(p.name for p in (path[1:] if checked_out else path)),
+            'checked_out': checked_out,
+        }
+    return summaries
 
 
 @bp.route('/nodes', methods=['GET'])
@@ -243,14 +291,28 @@ def list_nodes():
     parent_id_filter = request.args.get('parent_id', type=int)
     if parent_id_filter is not None:
         query = query.where(Node.parent_id == parent_id_filter)
+        query = query.order_by(*Node.sibling_order())
+    else:
+        query = query.order_by(Node.ref_code)
 
-    query = query.order_by(Node.ref_code)
+    include_location = request.args.get('include_location', 'false').lower() == 'true'
+
     paginated = db.paginate(query, page=page, per_page=per_page, error_out=False)
     with_children = compute_has_children(paginated.items)
+    locations = (
+        _location_summaries(n.current_location_id for n in paginated.items)
+        if include_location else {}
+    )
+
+    items = []
+    for n in paginated.items:
+        item = serialize_node_stub(n, has_children=n.id in with_children)
+        if include_location:
+            item['location'] = locations.get(n.current_location_id)
+        items.append(item)
 
     return success(
-        [serialize_node_stub(n, has_children=n.id in with_children)
-         for n in paginated.items],
+        items,
         meta={
             'page': paginated.page,
             'per_page': per_page,

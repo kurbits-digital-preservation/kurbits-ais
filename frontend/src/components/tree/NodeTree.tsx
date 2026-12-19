@@ -4,6 +4,7 @@ import { useQuery, useInfiniteQuery } from '@tanstack/react-query'
 import { nodesApi } from '@/api'
 import type { NodeStub } from '@/types'
 import NodeStatusBadges from '@/components/node/NodeStatusBadges'
+import NodeLocationBadge from '@/components/node/NodeLocationBadge'
 import styles from './NodeTree.module.css'
 import { useAuthStore } from '@/store/auth'
 
@@ -150,6 +151,7 @@ function NodeRow({ node, depth, selectedId, focusPath, expandedIds, onToggle, on
             <span className={`ref-code ${styles.refCode}`}>{node.ref_code}</span>
             <span className={styles.level}>{node.level_of_description}</span>
             <NodeStatusBadges node={node} size="xs" />
+            <NodeLocationBadge location={node.location} />
           </div>
         </div>
 
@@ -221,6 +223,7 @@ export default function NodeTree({ selectedId, onSelect, onAddChild, searchQuery
       q: searchQuery,
       per_page: 50,
       hierarchy_type_id: hierarchyTypeId,
+      include_location: true,
     }).then(r => r.data.data),
     enabled: (searchQuery?.length ?? 0) >= 2,
   })
@@ -316,6 +319,7 @@ export default function NodeTree({ selectedId, onSelect, onAddChild, searchQuery
                   </span>
                 )}
                 <NodeStatusBadges node={node} size="xs" />
+                <NodeLocationBadge location={node.location} />
               </div>
             </div>
           </div>

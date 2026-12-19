@@ -44,6 +44,13 @@ export const nodesApi = {
   list: (params?: Record<string, unknown>) =>
     api.get<{ status: string; data: NodeStub[]; meta: object }>('/nodes', { params }),
 
+  contents: (nodeId: number, params: { q?: string; page?: number; per_page?: number }) =>
+    api.get<{
+      status: string
+      data: NodeStub[]
+      meta: { page: number; per_page: number; total: number; pages: number }
+    }>('/nodes', { params: { ...params, parent_id: nodeId, include_location: true } }),
+
   create: (data: Record<string, unknown>) =>
     api.post<{ status: string; data: NodeDetail }>('/nodes', data),
 
@@ -185,10 +192,11 @@ export const nodesApi = {
       `/nodes/${nodeId}/attachments/${attachmentId}/transcribe`,
       { model_size: modelSize }
     ),
+
   overview: (nodeId: number) =>
     api.get<{ status: string; data: any }>(`/nodes/${nodeId}/overview`),
 
-      labelPreview: (nodeId: number) =>
+  labelPreview: (nodeId: number) =>
     api.get<{ status: string; data: Record<string, string> }>(`/nodes/${nodeId}/label-preview`),
 
   labelLevels: () =>
@@ -505,8 +513,8 @@ export const nodeRelationsApi = {
   removeRelation: (nodeId: number, targetId: number) =>
     api.delete(`/nodes/${nodeId}/relations/${targetId}`),
 
-    // For Overview
-      getTreeClassificationSchemes: (nodeId: number) =>
+  // Overview: classifications used in the subtree
+  getTreeClassificationSchemes: (nodeId: number) =>
     api.get<{ status: string; data: any[] }>(`/nodes/${nodeId}/tree-classifications`),
 
   getTreeClassifications: (nodeId: number, rootId: number) =>

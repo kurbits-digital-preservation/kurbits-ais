@@ -60,6 +60,14 @@ export interface NodeState {
   portal_published: boolean
 }
 
+export interface NodeLocationSummary {
+  id: number
+  name: string
+  code: string | null
+  path: string
+  checked_out: boolean
+}
+
 export interface NodeStub {
   id: number
   title: string
@@ -73,6 +81,7 @@ export interface NodeStub {
   date_end: string | null
   has_children: boolean
   parent_id: number | null
+  location?: NodeLocationSummary | null
 }
 
 export interface BreadcrumbItem {

@@ -8,7 +8,7 @@ import {
   Calendar, Globe, Archive, RotateCcw,
   Paperclip, StickyNote, History, Link,
   Download, Upload, X, AlertCircle, MoveRight, Zap, MapPin, Tag, Link2, Check, Flag, Search,
-  CheckSquare, Square, Quote, BarChart3
+  CheckSquare, Square, Quote, BarChart3, LogOut
 } from 'lucide-react'
 import { nodesApi, exportApi, oaiApi, hierarchyApi, eadApi } from '@/api'
 import NodeTree from '@/components/tree/NodeTree'
@@ -25,7 +25,7 @@ import MoveNodeDialog from '@/components/node/MoveNodeDialog'
 import RapidEntryModal from '@/components/node/RapidEntryModal'
 import NodeStatusPanel from '@/components/node/NodeStatusPanel'
 import NodeStatusBadges from '@/components/node/NodeStatusBadges'
-import type { NodeStub, NodeDetail } from '@/types'
+import type { NodeStub, NodeDetail, NodeLocationSummary } from '@/types'
 import styles from './ResourcesPage.module.css'
 import RepresentationsTab from '@/components/node/RepresentationsTab'
 import NodeIdentifiersTab from '@/components/node/NodeIdentifiersTab'
@@ -935,6 +935,28 @@ function NodeDetailPanel({
 
 // ─── Children / Content panel ─────────────────────────────────────────
 
+function ChildLocation({ location }: { location: NodeLocationSummary | null | undefined }) {
+  const { t } = useTranslation()
+  if (!location) return null
+
+  if (location.checked_out) {
+    return (
+      <span
+        className={`${styles.childRowLocation} ${styles.childRowLocationOut}`}
+        title={t('resources.children.checkedOutTo', { place: location.path })}
+      >
+        <LogOut size={10} /> {t('resources.children.checkedOut')}: {location.name}
+      </span>
+    )
+  }
+
+  return (
+    <span className={styles.childRowLocation} title={location.path}>
+      <MapPin size={10} /> {location.code || location.name}
+    </span>
+  )
+}
+
 function ChildrenTab({ nodeId, onSelect }: { nodeId: number; onSelect: (node: NodeStub) => void }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
@@ -952,12 +974,12 @@ function ChildrenTab({ nodeId, onSelect }: { nodeId: number; onSelect: (node: No
 
   const { data, isLoading } = useQuery({
     queryKey: ['node-children-list', nodeId, search, page],
-    queryFn: () => nodesApi.list({ parent_id: nodeId, q: search || undefined, page, per_page: PER_PAGE }).then(r => r.data),
+    queryFn: () => nodesApi.contents(nodeId, { q: search || undefined, page, per_page: PER_PAGE }).then(r => r.data),
     enabled: open,
   })
 
-  const children: NodeStub[] = (data as any)?.data ?? []
-  const pages: number = (data as any)?.meta?.pages ?? 1
+  const children: NodeStub[] = data?.data ?? []
+  const pages: number = data?.meta?.pages ?? 1
 
   return (
     <div className={styles.childrenPanel}>
@@ -1004,6 +1026,7 @@ function ChildrenTab({ nodeId, onSelect }: { nodeId: number; onSelect: (node: No
                     <span className={styles.childRowLevel}>{child.level_of_description}</span>
                   )}
                   <NodeStatusBadges node={child} size="xs" />
+                  <ChildLocation location={child.location} />
                 </div>
               </div>
               <ChevronRight size={12} className={styles.childRowArrow} />
