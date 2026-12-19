@@ -44,6 +44,8 @@ def global_search():
                 return error(f'{key} must be an integer', 400)
 
     scope = request.args.get('scope', '').strip()
+    if not scope and quick:
+        scope = 'title'
     if scope:
         from app.search import SEARCH_SCOPES
         if scope not in SEARCH_SCOPES:
