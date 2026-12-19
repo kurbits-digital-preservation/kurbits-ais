@@ -1366,6 +1366,7 @@
       "level": "Nivå",
       "scope": "Sök i",
       "scopeAll": "Allt",
+      "scopeTitle": "Titel",
       "scopeDescription": "Beskrivning",
       "scopeNotes": "Anteckningar",
       "scopeAttachments": "Bilagetext",

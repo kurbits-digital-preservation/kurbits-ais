@@ -10,6 +10,7 @@ import { searchApi, hierarchyApi, savedSearchesApi } from '@/api'
 import { Spinner } from '@/components/ui'
 import ResizablePanels from '@/components/ui/ResizablePanels'
 import NodeStatusBadges from '@/components/node/NodeStatusBadges'
+import SearchSnippet from '@/components/search/SearchSnippet'
 import styles from './SearchPage.module.css'
 import SearchFacets from './SearchFacets'
 import FileFilters from './FileFilters'
@@ -76,6 +77,7 @@ function NodeRow({ item, onClick }: { item: any; onClick: () => void }) {
             <NodeStatusBadges node={item} size="xs" /></>
           )}
         </div>
+        <SearchSnippet text={item.snippet} />
       </div>
       <span className={styles.resultType}>{t('search.resource')}</span>
     </button>
@@ -104,6 +106,7 @@ function AgentRow({ item, onClick }: { item: any; onClick: () => void }) {
             <span>{item.date_from}{item.date_to ? `–${item.date_to}` : ''}</span></>
           )}
         </div>
+        <SearchSnippet text={item.snippet} />
       </div>
       <span className={styles.resultType}>{t('search.agent')}</span>
     </button>

@@ -1366,6 +1366,7 @@
       "level": "Level",
       "scope": "Search in",
       "scopeAll": "Everything",
+      "scopeTitle": "Title",
       "scopeDescription": "Description",
       "scopeNotes": "Notes",
       "scopeAttachments": "Attachment text",

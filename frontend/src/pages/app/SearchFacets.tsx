@@ -68,9 +68,10 @@ const RECORD_TYPE_KEYS: Record<string, string> = {
 const RECORD_TYPES = ['nodes,agents', 'nodes', 'agents', 'files']
 
 // Which text a query is matched against — 'attachments' only exists for resources.
-const SEARCH_SCOPES = ['all', 'description', 'notes', 'attachments']
+const SEARCH_SCOPES = ['all', 'title', 'description', 'notes', 'attachments']
 const SCOPE_KEYS: Record<string, string> = {
   all: 'search.facets.scopeAll',
+  title: 'search.facets.scopeTitle',
   description: 'search.facets.scopeDescription',
   notes: 'search.facets.scopeNotes',
   attachments: 'search.facets.scopeAttachments',
