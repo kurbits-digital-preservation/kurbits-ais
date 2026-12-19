@@ -1076,3 +1076,35 @@ export interface AgentCounts {
   notes: number
   attachments: number
 }
+
+// ─── System (version / info) ──────────────────────────────────────────
+export interface SystemVersion {
+  version: string
+  commit: string | null
+  commit_short: string | null
+  ref: string | null
+  build_date: string | null
+}
+
+export interface SystemInfo extends SystemVersion {
+  database: {
+    dialect: string
+    server_version: string | null
+    revision: string | null
+    head: string | null
+    up_to_date: boolean | null
+  }
+  runtime: {
+    python: string
+    flask: string | null
+    sqlalchemy: string
+    environment: string
+  }
+}
+
+export const systemApi = {
+  version: () =>
+    api.get<{ status: string; data: SystemVersion }>('/system/version'),
+  info: () =>
+    api.get<{ status: string; data: SystemInfo }>('/system/info'),
+}

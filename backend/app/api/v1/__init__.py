@@ -23,15 +23,19 @@ from app.api.v1.ai import routes as ai_routes # noqa
 from app.api.v1.tasks import routes as task_routes  # noqa: F401
 from app.api.v1.portal import routes as portal_routes  # noqa: F401
 from app.api.v1 import wikidata_export # noqa: F401
+from app.api.v1 import system  # noqa: F401
+
 
 @bp.route('/health', methods=['GET'])
 def health():
     from app.extensions import db # noqa: F401
+    from app.version import version_info # noqa: F401
     import sqlalchemy as sa
+    version = version_info()['version']
     try:
         db.session.execute(sa.text('SELECT 1'))
-        return {'status': 'ok', 'database': 'connected'}, 200
+        return {'status': 'ok', 'database': 'connected', 'version': version}, 200
     except Exception as e:
-        return {'status': 'error', 'database': str(e)}, 503
+        return {'status': 'error', 'database': str(e), 'version': version}, 503
 
 from app.api.v1.templates import routes  # noqa: F401

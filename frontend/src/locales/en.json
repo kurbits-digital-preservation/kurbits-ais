@@ -979,7 +979,8 @@
         "recordsValues": "Records values",
         "labelDesigner": "Label designer",
         "portal": "Portal",
-        "agentFields": "Agent fields"
+        "agentFields": "Agent fields",
+        "system": "System"
       }
     },
     "agentFields": {
@@ -994,6 +995,22 @@
       "nameFormTypePlaceholder": "Name form type, e.g. Alternative name",
       "incomplete": "Every mapping needs a target and at least one source key. Identifiers need a scheme and name forms a name form type.",
       "saveSources": "Save sources"
+    },
+    "system": {
+      "runningVersion": "Running Kurbits version",
+      "application": "Application",
+      "version": "Version",
+      "commit": "Commit",
+      "ref": "Branch / tag",
+      "buildDate": "Build date",
+      "environment": "Environment",
+      "database": "Database",
+      "dbEngine": "Database engine",
+      "migration": "Migration",
+      "migrationState": "Migration status",
+      "upToDate": "Up to date",
+      "notUpToDate": "Not up to date (latest: {{head}})",
+      "runtime": "Runtime"
     }
   },
   "acquisitions": {

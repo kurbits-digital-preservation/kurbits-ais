@@ -979,7 +979,8 @@
         "recordsValues": "Värdelistor",
         "labelDesigner": "Etikettdesigner",
         "portal": "Portal",
-        "agentFields": "Agentfält"
+        "agentFields": "Agentfält",
+        "system": "System"
       }
     },
     "agentFields": {
@@ -994,6 +995,22 @@
       "nameFormTypePlaceholder": "Namnformstyp, t.ex. Alternativt namn",
       "incomplete": "Varje mappning behöver ett mål och minst en källnyckel. Identifierare behöver ett schema och namnformer en namnformstyp.",
       "saveSources": "Spara källor"
+    },
+    "system": {
+      "runningVersion": "Version av Kurbits som körs",
+      "application": "Applikation",
+      "version": "Version",
+      "commit": "Commit",
+      "ref": "Gren / tagg",
+      "buildDate": "Byggdatum",
+      "environment": "Miljö",
+      "database": "Databas",
+      "dbEngine": "Databasmotor",
+      "migration": "Migrering",
+      "migrationState": "Migreringsstatus",
+      "upToDate": "Uppdaterad",
+      "notUpToDate": "Inte uppdaterad (senaste: {{head}})",
+      "runtime": "Körmiljö"
     }
   },
   "acquisitions": {
