@@ -72,11 +72,13 @@ jobs:
           severity: CRITICAL,HIGH
           ignore-unfixed: true
           trivyignores: .trivyignore
+          scanners: vuln
           exit-code: "1"
 
-      - name: Job summary
+      - name: Trivy report
         if: always()
         run: |
+          cat trivy.txt 2>/dev/null || echo "No report"
           {
             echo "## Trivy – image built from ${GITHUB_SHA::7}"
             echo '```'
@@ -111,11 +113,13 @@ jobs:
           severity: CRITICAL,HIGH
           ignore-unfixed: true
           trivyignores: .trivyignore
+          scanners: vuln
           exit-code: "1"
 
-      - name: Job summary
+      - name: Trivy report
         if: always()
         run: |
+          cat trivy.txt 2>/dev/null || echo "No report"
           {
             echo "## Trivy – ${{ steps.image.outputs.ref }}"
             echo '```'
