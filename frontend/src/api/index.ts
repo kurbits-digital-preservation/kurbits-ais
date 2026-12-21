@@ -44,6 +44,13 @@ export const nodesApi = {
   list: (params?: Record<string, unknown>) =>
     api.get<{ status: string; data: NodeStub[]; meta: object }>('/nodes', { params }),
 
+  contents: (nodeId: number, params: { q?: string; page?: number; per_page?: number }) =>
+    api.get<{
+      status: string
+      data: NodeStub[]
+      meta: { page: number; per_page: number; total: number; pages: number }
+    }>('/nodes', { params: { ...params, parent_id: nodeId, include_location: true } }),
+
   create: (data: Record<string, unknown>) =>
     api.post<{ status: string; data: NodeDetail }>('/nodes', data),
 
@@ -185,8 +192,15 @@ export const nodesApi = {
       `/nodes/${nodeId}/attachments/${attachmentId}/transcribe`,
       { model_size: modelSize }
     ),
+
   overview: (nodeId: number) =>
     api.get<{ status: string; data: any }>(`/nodes/${nodeId}/overview`),
+
+  labelPreview: (nodeId: number) =>
+    api.get<{ status: string; data: Record<string, string> }>(`/nodes/${nodeId}/label-preview`),
+
+  labelLevels: () =>
+    api.get<{ status: string; data: string[] }>('/nodes/label-levels'),
 }
 
 // ─── Agents ──────────────────────────────────────────────────────────
@@ -499,8 +513,8 @@ export const nodeRelationsApi = {
   removeRelation: (nodeId: number, targetId: number) =>
     api.delete(`/nodes/${nodeId}/relations/${targetId}`),
 
-    // For Overview
-      getTreeClassificationSchemes: (nodeId: number) =>
+  // Overview: classifications used in the subtree
+  getTreeClassificationSchemes: (nodeId: number) =>
     api.get<{ status: string; data: any[] }>(`/nodes/${nodeId}/tree-classifications`),
 
   getTreeClassifications: (nodeId: number, rootId: number) =>
@@ -1069,4 +1083,36 @@ export interface AgentCounts {
   tags: number
   notes: number
   attachments: number
+}
+
+// ─── System (version / info) ──────────────────────────────────────────
+export interface SystemVersion {
+  version: string
+  commit: string | null
+  commit_short: string | null
+  ref: string | null
+  build_date: string | null
+}
+
+export interface SystemInfo extends SystemVersion {
+  database: {
+    dialect: string
+    server_version: string | null
+    revision: string | null
+    head: string | null
+    up_to_date: boolean | null
+  }
+  runtime: {
+    python: string
+    flask: string | null
+    sqlalchemy: string
+    environment: string
+  }
+}
+
+export const systemApi = {
+  version: () =>
+    api.get<{ status: string; data: SystemVersion }>('/system/version'),
+  info: () =>
+    api.get<{ status: string; data: SystemInfo }>('/system/info'),
 }

@@ -290,7 +290,9 @@
       "content": "Innehåll",
       "filterPlaceholder": "Filtrera…",
       "noResultsFor": "Inga resultat för \"{{search}}\"",
-      "noChildren": "Inga direkt underordnade poster."
+      "noChildren": "Inga direkt underordnade poster.",
+      "checkedOut": "Utcheckad",
+      "checkedOutTo": "Utcheckad till {{place}}"
     },
     "overview": {
       "noDescendants": "Inga underliggande poster.",
@@ -437,6 +439,7 @@
   "printLabels": {
     "formats": {
       "standard_90x45": "Standard arkivetikett (12/ark, 90×45 mm)",
+      "standard_90x45_portrait": "Standard arkivetikett, stående (12/ark, 45×90 mm)",
       "avery_l7163": "Avery L7163 (14/ark, 99×38 mm)",
       "avery_l7160": "Avery L7160 (21/ark, 64×38 mm)",
       "box_portrait_70x100": "Arkivbox (6/ark, 70×100 mm)",
@@ -638,7 +641,9 @@
         "institution": "Institution",
         "parent_ref_code": "Överordnad referenskod",
         "parent_title": "Överordnad titel",
-        "parent_date": "Överordnat datumintervall"
+        "parent_date": "Överordnat datumintervall",
+        "level_title": "Titel på nivå",
+        "level_code": "Kod på nivå"
       },
       "placeholders": {
         "ref_code": "{Referenskod}",
@@ -650,7 +655,9 @@
         "institution": "{Institution}",
         "parent_ref_code": "{Överordnad referenskod}",
         "parent_title": "{Överordnad titel}",
-        "parent_date": "{Överordnat datumintervall}"
+        "parent_date": "{Överordnat datumintervall}",
+        "level_title": "{Titel: {{level}}}",
+        "level_code": "{Kod: {{level}}}"
       },
       "text": "Text",
       "newLabelName": "Ny etikett",
@@ -673,7 +680,10 @@
       "fontSize": "Teckenstorlek (pt)",
       "colour": "Färg",
       "encodesField": "Kodar fält",
-      "rotation": "Rotation"
+      "rotation": "Rotation",
+      "levelFields": "Nivåfält",
+      "levelLabel": "Nivå",
+      "levelHint": "Hämtas från närmaste post med denna nivå, från posten själv och uppåt. Tomt om nivån saknas."
     },
     "hierarchy": {
       "entityTypes": {
@@ -971,7 +981,8 @@
         "recordsValues": "Värdelistor",
         "labelDesigner": "Etikettdesigner",
         "portal": "Portal",
-        "agentFields": "Agentfält"
+        "agentFields": "Agentfält",
+        "system": "System"
       }
     },
     "agentFields": {
@@ -986,6 +997,22 @@
       "nameFormTypePlaceholder": "Namnformstyp, t.ex. Alternativt namn",
       "incomplete": "Varje mappning behöver ett mål och minst en källnyckel. Identifierare behöver ett schema och namnformer en namnformstyp.",
       "saveSources": "Spara källor"
+    },
+    "system": {
+      "runningVersion": "Version av Kurbits som körs",
+      "application": "Applikation",
+      "version": "Version",
+      "commit": "Commit",
+      "ref": "Gren / tagg",
+      "buildDate": "Byggdatum",
+      "environment": "Miljö",
+      "database": "Databas",
+      "dbEngine": "Databasmotor",
+      "migration": "Migrering",
+      "migrationState": "Migreringsstatus",
+      "upToDate": "Uppdaterad",
+      "notUpToDate": "Inte uppdaterad (senaste: {{head}})",
+      "runtime": "Körmiljö"
     }
   },
   "acquisitions": {
@@ -1358,6 +1385,7 @@
       "level": "Nivå",
       "scope": "Sök i",
       "scopeAll": "Allt",
+      "scopeTitle": "Titel",
       "scopeDescription": "Beskrivning",
       "scopeNotes": "Anteckningar",
       "scopeAttachments": "Bilagetext",

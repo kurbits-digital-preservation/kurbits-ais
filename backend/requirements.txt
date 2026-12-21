@@ -20,3 +20,6 @@ pdf2image
 pdfplumber
 faster-whisper
 python3-saml==1.16.0
+msgpack>=1.2.3
+setuptools>=78.1.1
+urllib3>=2.8.0

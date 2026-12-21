@@ -39,13 +39,38 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest,enable=${{ github.event.release.prerelease == false }}
 
+      - name: Build info
+        id: buildinfo
+        run: |
+          echo "date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.event_name }}" = "release" ]; then
+            echo "version=${{ steps.meta.outputs.version }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check VERSION file against release tag
+        if: github.event_name == 'release'
+        run: |
+          file_version="$(tr -d '[:space:]' < VERSION)"
+          tag_version="${{ steps.buildinfo.outputs.version }}"
+          if [ "$file_version" != "$tag_version" ]; then
+            echo "::warning file=VERSION::VERSION is '$file_version' but the release tag is '$tag_version'. The image will report '$tag_version'."
+          fi
+
       - name: Build and push Docker image
         uses: docker/build-push-action@v6
         with:
           context: .
           file: ./Dockerfile
           push: true
+          pull: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+          build-args: |
+            APP_VERSION=${{ steps.buildinfo.outputs.version }}
+            GIT_COMMIT=${{ github.sha }}
+            GIT_REF=${{ github.ref_name }}
+            BUILD_DATE=${{ steps.buildinfo.outputs.date }}

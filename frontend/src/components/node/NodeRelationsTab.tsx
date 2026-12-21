@@ -246,10 +246,11 @@ function LocationsSection({ nodeId }: { nodeId: number }) {
     queryFn: () => nodeRelationsApi.getLocations(nodeId).then(r => r.data.data),
   })
 
+  const locationQuery = search.trim()
   const { data: searchResults, isLoading: searching } = useQuery({
-    queryKey: ['locations-search', search],
-    queryFn: () => locationsApi.search(search, true).then(r => r.data.data),
-    enabled: search.length > 1,
+    queryKey: ['locations-search', locationQuery],
+    queryFn: () => locationsApi.search(locationQuery, true).then(r => r.data.data),
+    enabled: locationQuery.length > 0,
     staleTime: 0,
   })
 
@@ -419,9 +420,12 @@ function LocationsSection({ nodeId }: { nodeId: number }) {
                   onClick={() => setSelectedLoc(null)}><X size={11} /></button>
               </div>
             )}
-            {search.length > 1 && !selectedLoc && (
+            {locationQuery.length > 0 && !selectedLoc && (
               <div className={styles.searchResultsList}>
                 {searching && <Spinner size={13} />}
+                {!searching && (searchResults as any[] | undefined)?.length === 0 && (
+                  <p className={styles.pickerEmpty}>{t('relations.picker.noResults')}</p>
+                )}
                 {(searchResults as any[])?.map((loc: any) => (
                   <button key={loc.id} className={styles.locationPickItem}
                     style={{ width: '100%', textAlign: 'left', background: 'none', border: 'none',

@@ -1,9 +1,10 @@
-import { useState, useCallback, useEffect } from 'react'
+import { useState, useCallback, useEffect, useRef } from 'react'
 import { ChevronRight, ChevronDown, Loader2, FilePlus } from 'lucide-react'
 import { useQuery, useInfiniteQuery } from '@tanstack/react-query'
 import { nodesApi } from '@/api'
 import type { NodeStub } from '@/types'
 import NodeStatusBadges from '@/components/node/NodeStatusBadges'
+import NodeLocationBadge from '@/components/node/NodeLocationBadge'
 import styles from './NodeTree.module.css'
 import { useAuthStore } from '@/store/auth'
 
@@ -22,6 +23,7 @@ interface NodeRowProps {
   node: NodeStub
   depth: number
   selectedId: number | null
+  focusPath: number[]
   expandedIds: Set<number>
   onToggle: (id: number) => void
   onSelect: (node: NodeStub) => void
@@ -30,8 +32,35 @@ interface NodeRowProps {
   onToggleSelect?: (node: NodeStub) => void
 }
 
-function NodeRow({ node, depth, selectedId, expandedIds, onToggle, onSelect, onAddChild, selectedIds, onToggleSelect }: NodeRowProps) {
+// ─── Scrolling the selected row into view ─────────────────────────────
+
+function scrollParent(el: HTMLElement): HTMLElement | null {
+  let parent = el.parentElement
+  while (parent) {
+    const overflowY = getComputedStyle(parent).overflowY
+    if ((overflowY === 'auto' || overflowY === 'scroll') && parent.scrollHeight > parent.clientHeight) {
+      return parent
+    }
+    parent = parent.parentElement
+  }
+  return null
+}
+
+function revealRow(el: HTMLElement) {
+  const container = scrollParent(el)
+  const rect = el.getBoundingClientRect()
+  const top = container ? container.getBoundingClientRect().top : 0
+  const bottom = container ? container.getBoundingClientRect().bottom : window.innerHeight
+  if (rect.top < top || rect.bottom > bottom) {
+    el.scrollIntoView({ block: 'center' })
+  }
+}
+
+// ─── Row ──────────────────────────────────────────────────────────────
+
+function NodeRow({ node, depth, selectedId, focusPath, expandedIds, onToggle, onSelect, onAddChild, selectedIds, onToggleSelect }: NodeRowProps) {
   const expanded = expandedIds.has(node.id)
+  const itemRef = useRef<HTMLDivElement>(null)
 
   const {
     data: childrenPages,
@@ -53,17 +82,37 @@ function NodeRow({ node, depth, selectedId, expandedIds, onToggle, onSelect, onA
 
   const childrenData = childrenPages?.pages.flatMap(page => page.data)
 
+  // The child on the way to the selected node, if this row is on that path
+  const pathIndex = focusPath.indexOf(node.id)
+  const targetChildId = pathIndex >= 0 ? focusPath[pathIndex + 1] : undefined
+
+  useEffect(() => {
+    if (!targetChildId || !expanded || !childrenData) return
+    if (childrenData.some(c => c.id === targetChildId)) return
+    if (hasNextPage && !isFetchingNextPage) fetchNextPage()
+  }, [targetChildId, expanded, childrenData, hasNextPage, isFetchingNextPage, fetchNextPage])
+
+  const isSelected = selectedId === node.id
+
+  useEffect(() => {
+    if (!isSelected) return
+    const frame = requestAnimationFrame(() => {
+      if (itemRef.current) revealRow(itemRef.current)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [isSelected])
+
   const toggle = useCallback((e: React.MouseEvent) => {
     e.stopPropagation()
     if (node.has_children) onToggle(node.id)
   }, [node.has_children, node.id, onToggle])
 
-  const isSelected = selectedId === node.id
   const isChecked = selectedIds?.has(node.id) ?? false
 
   return (
     <div className={styles.nodeRow}>
       <div
+        ref={itemRef}
         className={`${styles.nodeItem} ${isSelected ? styles.selected : ''} ${isChecked ? styles.checked : ''}`}
         style={{ paddingLeft: `${onToggleSelect ? 6 + depth * 18 : 12 + depth * 18}px` }}
         onClick={() => onToggleSelect ? onToggleSelect(node) : onSelect(node)}
@@ -102,6 +151,7 @@ function NodeRow({ node, depth, selectedId, expandedIds, onToggle, onSelect, onA
             <span className={`ref-code ${styles.refCode}`}>{node.ref_code}</span>
             <span className={styles.level}>{node.level_of_description}</span>
             <NodeStatusBadges node={node} size="xs" />
+            <NodeLocationBadge location={node.location} />
           </div>
         </div>
 
@@ -124,6 +174,7 @@ function NodeRow({ node, depth, selectedId, expandedIds, onToggle, onSelect, onA
               node={child}
               depth={depth + 1}
               selectedId={selectedId}
+              focusPath={focusPath}
               expandedIds={expandedIds}
               onToggle={onToggle}
               onSelect={onSelect}
@@ -153,6 +204,8 @@ function NodeRow({ node, depth, selectedId, expandedIds, onToggle, onSelect, onA
   )
 }
 
+// ─── Tree ─────────────────────────────────────────────────────────────
+
 export default function NodeTree({ selectedId, onSelect, onAddChild, searchQuery, hierarchyTypeId, selectedIds, onToggleSelect }: NodeTreeProps) {
   const [expandedIds, setExpandedIds] = useState<Set<number>>(new Set())
   const { user } = useAuthStore()
@@ -170,6 +223,7 @@ export default function NodeTree({ selectedId, onSelect, onAddChild, searchQuery
       q: searchQuery,
       per_page: 50,
       hierarchy_type_id: hierarchyTypeId,
+      include_location: true,
     }).then(r => r.data.data),
     enabled: (searchQuery?.length ?? 0) >= 2,
   })
@@ -180,6 +234,10 @@ export default function NodeTree({ selectedId, onSelect, onAddChild, searchQuery
     queryFn: () => nodesApi.get(selectedId!).then(r => r.data.data),
     enabled: !!selectedId,
   })
+
+  const focusPath: number[] = selectedNode?.id === selectedId
+    ? (selectedNode?.breadcrumb ?? []).map((b: any) => b.id)
+    : []
 
   useEffect(() => {
     if (!selectedNode?.breadcrumb) return
@@ -261,6 +319,7 @@ export default function NodeTree({ selectedId, onSelect, onAddChild, searchQuery
                   </span>
                 )}
                 <NodeStatusBadges node={node} size="xs" />
+                <NodeLocationBadge location={node.location} />
               </div>
             </div>
           </div>
@@ -277,6 +336,7 @@ export default function NodeTree({ selectedId, onSelect, onAddChild, searchQuery
           node={node}
           depth={0}
           selectedId={selectedId}
+          focusPath={focusPath}
           expandedIds={expandedIds}
           onToggle={onToggle}
           onSelect={onSelect}

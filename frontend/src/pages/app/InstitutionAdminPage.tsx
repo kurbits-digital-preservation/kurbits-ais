@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   Users, Settings, Shield, Pencil, Trash2, BookOpen, Layers,
   X, Save, Plus, ChevronDown, Check, AlertCircle,
-  UserPlus, Building2, Link, Mic, Fingerprint, ListChecks, Printer, UserCog
+  UserPlus, Building2, Link, Mic, Fingerprint, ListChecks, Printer, UserCog, Server
 } from 'lucide-react'
 import { institutionApi, portalApi } from '@/api'
 import { useAuthStore } from '@/store/auth'
@@ -17,6 +17,7 @@ import WhisperConfigTab from './WhisperConfigTab'
 import IdentifierSchemesTab from './IdentifierSchemesTab'
 import RecordsVocabularyTab from './RecordsVocabularyTab'
 import LabelDesigner from './LabelDesigner'
+import SystemInfoTab, { VersionBadge } from './SystemInfoTab'
 import { Zap, RefreshCw, Globe } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useAuthConfig } from '@/hooks/useAuthConfig'
@@ -486,11 +487,6 @@ function SettingsTab({ institution }: { institution: any }) {
   )
 }
 
-// ─── Page ─────────────────────────────────────────────────────────────
-
-
-// ─── Templates tab ───────────────────────────────────────────────────
-
 // ─── Portal tab ───────────────────────────────────────────────────────
 
 function PortalTab() {
@@ -501,10 +497,10 @@ function PortalTab() {
   const [syncing, setSyncing] = useState(false)
   const [testing, setTesting] = useState(false)
 
-const { data: config, isLoading } = useQuery({
-  queryKey: ['portal-config'],
-  queryFn: () => portalApi.getConfig().then(r => r.data.data),
-})
+  const { data: config, isLoading } = useQuery({
+    queryKey: ['portal-config'],
+    queryFn: () => portalApi.getConfig().then(r => r.data.data),
+  })
 
   const [form, setForm] = useState({
     enabled: false,
@@ -657,9 +653,13 @@ const { data: config, isLoading } = useQuery({
   )
 }
 
+// ─── Templates tab ───────────────────────────────────────────────────
+
 function TemplatesTab() {
   return <MetadataTemplatesPage />
 }
+
+// ─── Page ─────────────────────────────────────────────────────────────
 
 export default function InstitutionAdminPage() {
   const { t } = useTranslation()
@@ -676,6 +676,7 @@ export default function InstitutionAdminPage() {
         user.active_institution.role ?? ''
       ) || user.is_system_admin
     : false
+  const isSystemAdmin = !!user?.is_system_admin
 
   if (isLoading) {
     return <div className={styles.loading}><Spinner /></div>
@@ -705,13 +706,16 @@ export default function InstitutionAdminPage() {
     { key: 'vocabularies', icon: <BookOpen size={14} />, label: t('admin.page.tabs.vocabularies') },
     { key: 'hierarchies',  icon: <Layers size={14} />,   label: t('admin.page.tabs.hierarchies') },
     { key: 'templates',    icon: <Layers size={14} />,   label: t('admin.page.tabs.fieldTemplates') },
-        { key: 'agent-fields', icon: <UserCog size={14} />, label: t('admin.page.tabs.agentFields') },
+    { key: 'agent-fields', icon: <UserCog size={14} />, label: t('admin.page.tabs.agentFields') },
     { key: 'integrations', icon: <Link size={14} />,     label: t('admin.page.tabs.integrations') },
     { key: 'ai',           icon: <Mic size={14} />,      label: t('admin.page.tabs.transcription') },
     { key: 'identifiers',  icon: <Fingerprint size={14} />, label: t('admin.page.tabs.identifierSchemes') },
     { key: 'records-vocab', icon: <ListChecks size={14} />, label: t('admin.page.tabs.recordsValues') },
     { key: 'labels',        icon: <Printer size={14} />,   label: t('admin.page.tabs.labelDesigner') },
     { key: 'portal', icon: <Globe size={14} />, label: t('admin.page.tabs.portal') },
+    ...(isSystemAdmin
+      ? [{ key: 'system', icon: <Server size={14} />, label: t('admin.page.tabs.system') }]
+      : []),
   ]
 
   return (
@@ -725,6 +729,9 @@ export default function InstitutionAdminPage() {
             <h1 className={styles.institutionName}>{institution.name}</h1>
             <span className={styles.refPrefix}>{institution.ref_prefix}</span>
           </div>
+        </div>
+        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center' }}>
+          <VersionBadge />
         </div>
       </div>
 
@@ -747,6 +754,7 @@ export default function InstitutionAdminPage() {
         {tab === 'records-vocab' && <RecordsVocabularyTab />}
         {tab === 'labels' && <LabelDesigner />}
         {tab === 'portal' && <PortalTab />}
+        {tab === 'system' && isSystemAdmin && <SystemInfoTab />}
       </div>
     </div>
   )

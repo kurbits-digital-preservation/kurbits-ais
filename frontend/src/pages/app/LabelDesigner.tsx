@@ -2,9 +2,9 @@ import { useState, useRef, useCallback, useEffect } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   Type, Tag, Barcode, QrCode, Image as ImageIcon, Trash2, Save, Plus,
-  Bold, AlignLeft, AlignCenter, AlignRight, Copy, Star,
+  Bold, AlignLeft, AlignCenter, AlignRight, Copy, Star, Layers,
 } from 'lucide-react'
-import { labelTemplatesApi, searchApi } from '@/api'
+import { labelTemplatesApi, searchApi, nodesApi } from '@/api'
 import { Spinner } from '@/components/ui'
 import { useTranslation } from 'react-i18next'
 import styles from './LabelDesigner.module.css'
@@ -12,13 +12,14 @@ import styles from './LabelDesigner.module.css'
 // Physical label dimensions (mm) — must match labels.FORMATS on the backend.
 // Display labels are resolved via printLabels.formats.<key> (shared with PrintLabelsButton).
 const FORMAT_DIMS: Record<string, { w: number; h: number }> = {
-  standard_90x45:       { w: 90,  h: 44.5 },
-  avery_l7163:          { w: 99.1, h: 38.1 },
-  avery_l7160:          { w: 63.5, h: 38.1 },
-  box_portrait_70x100:  { w: 70,  h: 100 },
-  spine_portrait_40x150:{ w: 40,  h: 150 },
-  single:               { w: 190, h: 277 },
-  single_portrait:      { w: 190, h: 277 },
+  standard_90x45:          { w: 90,   h: 44.5 },
+  standard_90x45_portrait: { w: 44.5, h: 90 },
+  avery_l7163:             { w: 99.1, h: 38.1 },
+  avery_l7160:             { w: 63.5, h: 38.1 },
+  box_portrait_70x100:     { w: 70,   h: 100 },
+  spine_portrait_40x150:   { w: 40,   h: 150 },
+  single:                  { w: 190,  h: 277 },
+  single_portrait:         { w: 190,  h: 277 },
 }
 
 const FIELD_KEYS = [
@@ -26,10 +27,15 @@ const FIELD_KEYS = [
   'institution', 'parent_ref_code', 'parent_title', 'parent_date',
 ]
 
+const LEVEL_FIELD_KEYS = ['level_title', 'level_code']
+
+const isLevelField = (field?: string) => !!field && LEVEL_FIELD_KEYS.includes(field)
+
 interface El {
   id: string
   type: 'field' | 'text' | 'barcode' | 'qr' | 'image'
   field?: string
+  level?: string
   text?: string
   image_data?: string
   x: number; y: number; w: number; h: number
@@ -40,12 +46,19 @@ interface El {
   rotation?: number
 }
 
+type TFn = (k: string, o?: Record<string, unknown>) => string
+
 let idCounter = 1
 const newId = () => `el_${idCounter++}_${Math.random().toString(36).slice(2, 6)}`
 
-function renderElContent(el: El, sample: Record<string, string> | null, t: (k: string) => string, defaultText: string): string {
+function renderElContent(el: El, sample: Record<string, string> | null, t: TFn, defaultText: string): string {
   if (el.type === 'field') {
     const f = el.field || ''
+    if (isLevelField(f)) {
+      const placeholder = t(`admin.labelDesigner.placeholders.${f}`, { level: el.level || '…' })
+      if (!sample) return placeholder
+      return sample[`${f}:${(el.level || '').trim().toLowerCase()}`] || ''
+    }
     if (sample) return sample[f] || (FIELD_KEYS.includes(f) ? t(`admin.labelDesigner.placeholders.${f}`) : '')
     return FIELD_KEYS.includes(f) ? t(`admin.labelDesigner.placeholders.${f}`) : ''
   }
@@ -67,9 +80,10 @@ export default function LabelDesigner() {
   const [previewQuery, setPreviewQuery] = useState('')
   const [previewSample, setPreviewSample] = useState<Record<string, string> | null>(null)
   const [previewOpen, setPreviewOpen] = useState(false)
+  const [previewLoading, setPreviewLoading] = useState(false)
   const [drag, setDrag] = useState<{ id: string; mode: 'move' | 'resize'; sx: number; sy: number; ox: number; oy: number; ow: number; oh: number } | null>(null)
 
-  const dims = FORMAT_DIMS[formatKey]
+  const dims = FORMAT_DIMS[formatKey] ?? FORMAT_DIMS.standard_90x45
   const aspect = dims.w / dims.h
   const selected = elements.find(e => e.id === selectedId) || null
 
@@ -79,6 +93,13 @@ export default function LabelDesigner() {
     queryFn: () => labelTemplatesApi.list().then(r => r.data.data),
   })
 
+  // ── Levels available for level fields ──
+  const { data: levels } = useQuery({
+    queryKey: ['label-levels'],
+    queryFn: () => nodesApi.labelLevels().then(r => r.data.data as string[]),
+  })
+  const levelOptions: string[] = levels ?? []
+
   const { data: previewData } = useQuery({
     queryKey: ['label-preview-search', previewQuery],
     queryFn: () => searchApi.quick(previewQuery).then(r => r.data.data),
@@ -86,21 +107,29 @@ export default function LabelDesigner() {
   })
   const previewResults: any[] = previewData?.nodes ?? []
 
-  const pickPreviewNode = (node: any) => {
-    setPreviewSample({
-      ref_code: node.ref_code || '',
-      title: node.title || '',
-      level: (node.level_of_description || node.level || '').toUpperCase(),
-      date: [node.date_start, node.date_end].filter(Boolean).join(' – ') || (node.date_start || ''),
-      local_ref: node.local_ref || '',
-      location: node.location_path || node.full_path || '',
-      institution: node.institution_name || '',
-      parent_ref_code: node.parent_ref_code || '',
-      parent_title: node.parent_title || '',
-      parent_date: node.parent_date || '',
-    })
+  const pickPreviewNode = async (node: any) => {
     setPreviewOpen(false)
     setPreviewQuery('')
+    setPreviewLoading(true)
+    try {
+      const res = await nodesApi.labelPreview(node.id)
+      setPreviewSample(res.data.data)
+    } catch {
+      setPreviewSample({
+        ref_code: node.ref_code || '',
+        title: node.title || '',
+        level: (node.level_of_description || node.level || '').toUpperCase(),
+        date: [node.date_start, node.date_end].filter(Boolean).join(' – ') || (node.date_start || ''),
+        local_ref: node.local_ref || '',
+        location: node.location_path || node.full_path || '',
+        institution: node.institution_name || '',
+        parent_ref_code: node.parent_ref_code || '',
+        parent_title: node.parent_title || '',
+        parent_date: node.parent_date || '',
+      })
+    } finally {
+      setPreviewLoading(false)
+    }
   }
 
   const loadTemplate = (tmpl: any) => {
@@ -120,6 +149,7 @@ export default function LabelDesigner() {
   const addElement = (type: El['type'], field?: string) => {
     const el: El = {
       id: newId(), type, field,
+      level: isLevelField(field) ? levelOptions[0] : undefined,
       x: 0.1, y: 0.1, w: type === 'qr' ? 0.25 : 0.6, h: type === 'barcode' ? 0.2 : (type === 'qr' ? 0.4 : 0.12),
       font_size: type === 'field' && field === 'ref_code' ? 18 : 10,
       bold: field === 'ref_code', align: 'left', color: '#1a1a2e',
@@ -218,6 +248,11 @@ export default function LabelDesigner() {
     return (el.font_size || 10) * 0.352778 * pxPerMm
   }, [dims.h])
 
+  const fieldTitle = (el: El) => {
+    const base = t(`admin.labelDesigner.fields.${el.field || ''}`)
+    return isLevelField(el.field) && el.level ? `${base}: ${el.level}` : base
+  }
+
   return (
     <div className={styles.designer}>
       {/* ── Sidebar: templates + palette ── */}
@@ -251,6 +286,18 @@ export default function LabelDesigner() {
         </div>
 
         <div className={styles.sidebarSection}>
+          <div className={styles.sectionTitle}>{t('admin.labelDesigner.levelFields')}</div>
+          <div className={styles.paletteGrid}>
+            {LEVEL_FIELD_KEYS.map(f => (
+              <button key={f} className={styles.paletteBtn} onClick={() => addElement('field', f)}
+                disabled={levelOptions.length === 0}>
+                <Layers size={12} /> {t(`admin.labelDesigner.fields.${f}`)}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className={styles.sidebarSection}>
           <div className={styles.sectionTitle}>{t('admin.labelDesigner.addElement')}</div>
           <div className={styles.paletteGrid}>
             <button className={styles.paletteBtn} onClick={() => addElement('text')}><Type size={12} /> {t('admin.labelDesigner.text')}</button>
@@ -278,7 +325,9 @@ export default function LabelDesigner() {
             <input type="checkbox" checked={showGrid} onChange={e => setShowGrid(e.target.checked)} /> {t('admin.labelDesigner.gridMm')}
           </label>
           <div className={styles.previewControl}>
-            {previewSample ? (
+            {previewLoading ? (
+              <Spinner size={13} />
+            ) : previewSample ? (
               <button className="btn btn-ghost btn-sm" onClick={() => setPreviewSample(null)}>
                 {t('admin.labelDesigner.clearPreviewData')}
               </button>
@@ -350,7 +399,7 @@ export default function LabelDesigner() {
                     textAlign: el.align,
                     width: '100%',
                     lineHeight: 1.2,
-                  }}>{renderElContent(el, previewSample, t, t('admin.labelDesigner.text'))}</span>
+                  }}>{renderElContent(el, previewSample, t as TFn, t('admin.labelDesigner.text'))}</span>
                 )}
                 {selectedId === el.id && (
                   <span className={styles.resizeHandle} onPointerDown={e => onPointerDown(e, el.id, 'resize')} />
@@ -365,7 +414,7 @@ export default function LabelDesigner() {
       {selected && (
         <aside className={styles.props}>
           <div className={styles.sectionTitle}>
-            {selected.type === 'field' ? t(`admin.labelDesigner.fields.${selected.field || ''}`)
+            {selected.type === 'field' ? fieldTitle(selected)
               : selected.type === 'barcode' ? t('admin.labelDesigner.barcode')
               : selected.type === 'qr' ? t('admin.labelDesigner.qrCode')
               : selected.type === 'image' ? t('admin.labelDesigner.image')
@@ -373,6 +422,19 @@ export default function LabelDesigner() {
             <button className="btn btn-ghost btn-sm btn-icon" style={{ marginLeft: 'auto' }} onClick={() => duplicateEl(selected.id)} title={t('admin.labelDesigner.duplicate')}><Copy size={12} /></button>
             <button className="btn btn-ghost btn-sm btn-icon" onClick={() => deleteEl(selected.id)} title={t('common.delete')}><Trash2 size={12} /></button>
           </div>
+
+          {selected.type === 'field' && isLevelField(selected.field) && (
+            <div className="form-group">
+              <label>{t('admin.labelDesigner.levelLabel')}</label>
+              <select value={selected.level || ''} onChange={e => updateEl(selected.id, { level: e.target.value })}>
+                {selected.level && !levelOptions.includes(selected.level) && (
+                  <option value={selected.level}>{selected.level}</option>
+                )}
+                {levelOptions.map(l => <option key={l} value={l}>{l}</option>)}
+              </select>
+              <span className="form-hint">{t('admin.labelDesigner.levelHint')}</span>
+            </div>
+          )}
 
           {selected.type === 'text' && (
             <div className="form-group">

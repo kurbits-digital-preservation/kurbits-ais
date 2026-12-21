@@ -460,6 +460,20 @@ def get_movements(location_id):
     )
 
 
+def _like_escape(value: str) -> str:
+    return value.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
+
+
+def _checkout_location_ids(institution_id: int):
+    roots = sa.select(Location.id).where(
+        Location.institution_id == institution_id,
+        Location.code == CHECKOUT_ROOT_CODE,
+        Location.parent_id.is_(None),
+    )
+    children = sa.select(Location.id).where(Location.parent_id.in_(roots))
+    return sa.union(roots, children)
+
+
 @bp.route('/locations/search', methods=['GET'])
 @login_required
 def search_locations():
@@ -472,17 +486,33 @@ def search_locations():
 
     query = sa.select(Location).where(Location.institution_id == institution_id)
     if storable_only:
-        query = query.where(Location.can_store_nodes == True)  # noqa: E712
-    if q:
         query = query.where(
-            sa.or_(
-                Location.name.ilike(f'%{q}%'),
-                Location.code.ilike(f'%{q}%'),
-            )
+            Location.can_store_nodes == True,  # noqa: E712
+            Location.id.not_in(_checkout_location_ids(institution_id)),
         )
 
+    order = []
+    if q:
+        term = _like_escape(q.lower())
+        code = sa.func.lower(Location.code)
+        name = sa.func.lower(Location.name)
+        query = query.where(
+            sa.or_(
+                name.like(f'%{term}%', escape='\\'),
+                code.like(f'%{term}%', escape='\\'),
+            )
+        )
+        order.append(sa.case(
+            (code == q.lower(), 0),
+            (code.like(f'%:{term}', escape='\\'), 1),
+            (name == q.lower(), 2),
+            (code.like(f'{term}%', escape='\\'), 3),
+            (name.like(f'{term}%', escape='\\'), 4),
+            else_=5,
+        ))
+
     locations = db.session.execute(
-        query.order_by(*Location.sibling_order()).limit(20)
+        query.order_by(*order, *Location.sibling_order()).limit(20)
     ).scalars().all()
 
     return success([{

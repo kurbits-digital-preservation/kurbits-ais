@@ -290,7 +290,9 @@
       "content": "Content",
       "filterPlaceholder": "Filter…",
       "noResultsFor": "No results for \"{{search}}\"",
-      "noChildren": "No immediate children."
+      "noChildren": "No immediate children.",
+      "checkedOut": "Checked out",
+      "checkedOutTo": "Checked out to {{place}}"
     },
     "overview": {
       "noDescendants": "No records below this one.",
@@ -437,6 +439,7 @@
   "printLabels": {
     "formats": {
       "standard_90x45": "Standard archive label (12/sheet, 90×45 mm)",
+      "standard_90x45_portrait": "Standard archive label, portrait (12/sheet, 45×90 mm)",
       "avery_l7163": "Avery L7163 (14/sheet, 99×38 mm)",
       "avery_l7160": "Avery L7160 (21/sheet, 64×38 mm)",
       "box_portrait_70x100": "Archive box (6/sheet, 70×100 mm)",
@@ -638,7 +641,9 @@
         "institution": "Institution",
         "parent_ref_code": "Parent ref code",
         "parent_title": "Parent title",
-        "parent_date": "Parent date range"
+        "parent_date": "Parent date range",
+        "level_title": "Title at level",
+        "level_code": "Code at level"
       },
       "placeholders": {
         "ref_code": "{Reference code}",
@@ -650,7 +655,9 @@
         "institution": "{Institution}",
         "parent_ref_code": "{Parent ref code}",
         "parent_title": "{Parent title}",
-        "parent_date": "{Parent date range}"
+        "parent_date": "{Parent date range}",
+        "level_title": "{Title: {{level}}}",
+        "level_code": "{Code: {{level}}}"
       },
       "text": "Text",
       "newLabelName": "New label",
@@ -673,7 +680,10 @@
       "fontSize": "Font size (pt)",
       "colour": "Colour",
       "encodesField": "Encodes field",
-      "rotation": "Rotation"
+      "rotation": "Rotation",
+      "levelFields": "Level fields",
+      "levelLabel": "Level",
+      "levelHint": "Taken from the nearest record at this level, from the record itself upwards. Empty if the level is missing."
     },
     "hierarchy": {
       "entityTypes": {
@@ -971,7 +981,8 @@
         "recordsValues": "Records values",
         "labelDesigner": "Label designer",
         "portal": "Portal",
-        "agentFields": "Agent fields"
+        "agentFields": "Agent fields",
+        "system": "System"
       }
     },
     "agentFields": {
@@ -986,6 +997,22 @@
       "nameFormTypePlaceholder": "Name form type, e.g. Alternative name",
       "incomplete": "Every mapping needs a target and at least one source key. Identifiers need a scheme and name forms a name form type.",
       "saveSources": "Save sources"
+    },
+    "system": {
+      "runningVersion": "Running Kurbits version",
+      "application": "Application",
+      "version": "Version",
+      "commit": "Commit",
+      "ref": "Branch / tag",
+      "buildDate": "Build date",
+      "environment": "Environment",
+      "database": "Database",
+      "dbEngine": "Database engine",
+      "migration": "Migration",
+      "migrationState": "Migration status",
+      "upToDate": "Up to date",
+      "notUpToDate": "Not up to date (latest: {{head}})",
+      "runtime": "Runtime"
     }
   },
   "acquisitions": {
@@ -1358,6 +1385,7 @@
       "level": "Level",
       "scope": "Search in",
       "scopeAll": "Everything",
+      "scopeTitle": "Title",
       "scopeDescription": "Description",
       "scopeNotes": "Notes",
       "scopeAttachments": "Attachment text",

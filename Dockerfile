@@ -27,9 +27,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 
 COPY backend/requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt gunicorn
+RUN pip install --no-cache-dir -r requirements.txt gunicorn \
+    && pip uninstall -y pip
 
 COPY backend/ ./
+COPY VERSION ./VERSION
 COPY --from=frontend-builder /app/frontend/dist ./frontend/dist
 
 RUN mkdir -p /app/uploads /app/logs /app/data /app/database \
@@ -37,10 +39,20 @@ RUN mkdir -p /app/uploads /app/logs /app/data /app/database \
     && chmod -R g+rwX /app
 
 # Skriv entrypoint
-RUN printf '#!/bin/sh\nset -e\necho "==> Kurbits AIS starting"\necho "==> Running database migrations"\nflask db upgrade\necho "==> Starting Gunicorn"\nexec gunicorn \\\n    --bind "0.0.0.0:${PORT:-8080}" \\\n    --workers "${GUNICORN_WORKERS:-2}" \\\n    --threads "${GUNICORN_THREADS:-2}" \\\n    --worker-class gthread \\\n    --timeout 120 \\\n    --keep-alive 5 \\\n    --log-level "${LOG_LEVEL:-info}" \\\n    --access-logfile - \\\n    --error-logfile - \\\n    "run:app"\n' > /app/entrypoint.sh \
+RUN printf '#!/bin/sh\nset -e\necho "==> Kurbits AIS ${KURBITS_VERSION:-$(cat /app/VERSION 2>/dev/null)} starting"\necho "==> Running database migrations"\nflask db upgrade\necho "==> Starting Gunicorn"\nexec gunicorn \\\n    --bind "0.0.0.0:${PORT:-8080}" \\\n    --workers "${GUNICORN_WORKERS:-2}" \\\n    --threads "${GUNICORN_THREADS:-2}" \\\n    --worker-class gthread \\\n    --timeout 120 \\\n    --keep-alive 5 \\\n    --log-level "${LOG_LEVEL:-info}" \\\n    --access-logfile - \\\n    --error-logfile - \\\n    "run:app"\n' > /app/entrypoint.sh \
     && chmod +x /app/entrypoint.sh \
     && chown 1001:0 /app/entrypoint.sh
 RUN chown -R 1001:0 /app/database && chmod -R 775 /app/database
+
+ARG APP_VERSION=""
+ARG GIT_COMMIT=""
+ARG GIT_REF=""
+ARG BUILD_DATE=""
+ENV KURBITS_VERSION=$APP_VERSION \
+    KURBITS_GIT_COMMIT=$GIT_COMMIT \
+    KURBITS_GIT_REF=$GIT_REF \
+    KURBITS_BUILD_DATE=$BUILD_DATE
+
 USER 1001
 
 EXPOSE 8080

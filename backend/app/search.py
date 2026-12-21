@@ -14,9 +14,23 @@ agent facet.
 Scopes (filters['scope']) limit which text a query is matched against:
   all          everything in search_vector (attachment text only when the
                institution indexes it)
+  title        titles and reference codes; for agents name, authorised form
+               and name forms
   description  titles, ref codes and descriptive fields   (weights A, B)
   notes        notes                                        (weight C)
   attachments  extracted attachment text — nodes only, always available
+
+Filters that only exist for one record type limit the search to that type:
+a level, hierarchy or status filter searches resources only, an agent type
+filter searches agents only.
+
+Reference codes: when the query is a reference code, a code ending, or the
+start of one, those records come first, followed by everything below them in
+reference code order. Other queries are ordered by relevance.
+
+Snippets: each result carries 'snippet', a short excerpt of the descriptive
+text or notes where the query matched, with the matched words wrapped in
+SNIPPET_START / SNIPPET_STOP. None when the match is only in the title/name.
 
 Node state filters (independent of each other):
   description_status  draft | final
@@ -31,7 +45,7 @@ from app.extensions import db
 
 MIN_QUERY_LENGTH = 2
 
-SEARCH_SCOPES = ('all', 'description', 'notes', 'attachments')
+SEARCH_SCOPES = ('all', 'title', 'description', 'notes', 'attachments')
 
 _PG_TSQUERY = "(plainto_tsquery('swedish', :q) || plainto_tsquery('english', :q))"
 
@@ -73,6 +87,190 @@ def _pg_scope_sql(scopes: dict, scope: str) -> tuple[list[str], str]:
         rank_vector = f"ts_filter({column}, '{weights}')"
         where.append(f"{rank_vector} @@ {_PG_TSQUERY}")
     return where, f"ts_rank({rank_vector}, {_PG_TSQUERY})"
+
+
+# ─── Snippets ─────────────────────────────────────────────────────────
+
+SNIPPET_START = '\u27e6'
+SNIPPET_STOP = '\u27e7'
+SNIPPET_MAX_DOC = 20000
+
+_PG_HEADLINE_OPTS = (
+    f'StartSel={SNIPPET_START}, StopSel={SNIPPET_STOP}, '
+    'MaxWords=22, MinWords=8, ShortWord=2, MaxFragments=2, FragmentDelimiter=" … "'
+)
+
+_PG_SNIPPET_DOCS = {
+    'node': {
+        'table': 'nodes', 'alias': 'n',
+        'description': "concat_ws(' … ', n.description, n.scope_and_content, n.arrangement)",
+        'notes': "(SELECT string_agg(nn.content, ' … ' ORDER BY nn.id) FROM node_notes nn WHERE nn.node_id = n.id)",
+    },
+    'agent': {
+        'table': 'agents', 'alias': 'a',
+        'description': "concat_ws(' … ', a.authorized_form, a.description)",
+        'notes': "(SELECT string_agg(an.content, ' … ' ORDER BY an.id) FROM agent_notes an WHERE an.agent_id = a.id)",
+    },
+}
+
+
+def _pg_snippets(kind: str, ids: list[int], q: str, scope: str) -> dict[int, str]:
+    if not ids or scope in ('attachments', 'title'):
+        return {}
+    spec = _PG_SNIPPET_DOCS[kind]
+    if scope == 'description':
+        doc = spec['description']
+    elif scope == 'notes':
+        doc = spec['notes']
+    else:
+        doc = f"concat_ws(' … ', {spec['description']}, {spec['notes']})"
+    alias = spec['alias']
+
+    sql = sa.text(f"""
+        SELECT d.id,
+               CASE WHEN d.doc <> '' AND (
+                        to_tsvector('swedish', d.doc) @@ plainto_tsquery('swedish', :q)
+                     OR to_tsvector('english', d.doc) @@ plainto_tsquery('english', :q))
+                    THEN ts_headline('swedish', d.doc, {_PG_TSQUERY}, :opts)
+               END AS snippet
+        FROM (
+            SELECT {alias}.id, left({doc}, :max_doc) AS doc
+            FROM {spec['table']} {alias}
+            WHERE {alias}.id IN :ids
+        ) d
+    """).bindparams(sa.bindparam('ids', expanding=True))
+
+    rows = db.session.execute(sql, {
+        'q': q, 'ids': list(ids), 'opts': _PG_HEADLINE_OPTS, 'max_doc': SNIPPET_MAX_DOC,
+    })
+    return {r.id: ' '.join(r.snippet.split()) for r in rows if r.snippet}
+
+
+def _text_snippet(texts: list, q: str, width: int = 70) -> Optional[str]:
+    """Plain substring excerpt, used where full-text headlines are unavailable."""
+    needle = q.strip().lower()
+    if not needle:
+        return None
+    for text in texts:
+        if not text:
+            continue
+        i = text.lower().find(needle)
+        if i < 0:
+            continue
+        start = max(0, i - width)
+        end = min(len(text), i + len(needle) + width)
+        fragment = (
+            text[start:i] + SNIPPET_START + text[i:i + len(needle)] + SNIPPET_STOP
+            + text[i + len(needle):end]
+        )
+        prefix = '…' if start > 0 else ''
+        suffix = '…' if end < len(text) else ''
+        return ' '.join((prefix + fragment + suffix).split())
+    return None
+
+
+def _orm_node_texts(node, scope: str) -> list:
+    description = [node.description, node.scope_and_content, node.arrangement]
+    notes = [n.content for n in getattr(node, 'notes', []) or []]
+    if scope == 'description':
+        return description
+    if scope == 'notes':
+        return notes
+    if scope in ('attachments', 'title'):
+        return []
+    return description + notes
+
+
+def _orm_agent_texts(agent, scope: str) -> list:
+    description = [agent.authorized_form, agent.description]
+    notes = [n.content for n in getattr(agent, 'notes', []) or []]
+    if scope == 'description':
+        return description
+    if scope == 'notes':
+        return notes
+    if scope in ('attachments', 'title'):
+        return []
+    return description + notes
+
+
+# ─── Record type filters ──────────────────────────────────────────────
+
+NODE_ONLY_FILTERS = (
+    'level', 'hierarchy_type_id', 'classification_id',
+    'description_status', 'access_status', 'portal_published',
+    'date_from', 'date_to',
+    'has_scope_note', 'has_description', 'no_date', 'has_agents',
+    'has_attachments', 'has_attachment_text', 'has_notes',
+    'tag', 'tag_category', 'agent_name',
+)
+AGENT_ONLY_FILTERS = ('agent_type',)
+
+
+def _types_for_filters(types: list[str], filters: dict) -> list[str]:
+    """Drop a record type when a filter that only exists for the other type
+    is active, so e.g. agents do not show up when filtering on level."""
+    node_filter = any(filters.get(k) not in (None, '') for k in NODE_ONLY_FILTERS)
+    agent_filter = any(filters.get(k) not in (None, '') for k in AGENT_ONLY_FILTERS)
+    both = 'nodes' in types and 'agents' in types
+    if both and node_filter:
+        return [t for t in types if t != 'agents']
+    if both and agent_filter:
+        return [t for t in types if t != 'nodes']
+    return types
+
+
+# ─── Reference code matching ──────────────────────────────────────────
+# 2: the reference code itself, or a code ending with the query (…/A1)
+# 1: a record below such a code
+# 0: no reference code match
+
+def _like_escape(text: str) -> str:
+    return text.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
+
+
+def _ref_match_params(q: str) -> dict:
+    ref = q.strip().strip('/').lower()
+    esc = _like_escape(ref)
+    return {
+        'ref_exact': ref,
+        'ref_suffix': f'%/{esc}',
+        'ref_prefix': f'{esc}/%',
+        'ref_inner': f'%/{esc}/%',
+    }
+
+
+_PG_REF_MATCH = (
+    "(CASE"
+    " WHEN lower(n.ref_code) = :ref_exact"
+    " OR lower(n.ref_code) LIKE :ref_suffix ESCAPE '\\' THEN 2"
+    " WHEN lower(n.ref_code) LIKE :ref_prefix ESCAPE '\\'"
+    " OR lower(n.ref_code) LIKE :ref_inner ESCAPE '\\' THEN 1"
+    " ELSE 0 END)"
+)
+
+
+def _orm_ref_match(q: str):
+    from app.models.node import Node
+    p = _ref_match_params(q)
+    code = sa.func.lower(Node.ref_code)
+    return sa.case(
+        (sa.or_(code == p['ref_exact'], code.like(p['ref_suffix'], escape='\\')), 2),
+        (sa.or_(code.like(p['ref_prefix'], escape='\\'), code.like(p['ref_inner'], escape='\\')), 1),
+        else_=0,
+    )
+
+
+# ─── Title scope ──────────────────────────────────────────────────────
+
+_PG_NODE_TITLE_DOC = "coalesce(n.title, '')"
+_PG_AGENT_TITLE_DOC = (
+    "concat_ws(' ', a.name, a.authorized_form, "
+    "(SELECT string_agg(anf.name, ' ') FROM agent_name_forms anf WHERE anf.agent_id = a.id))"
+)
+
+
+def _pg_title_vector(doc: str) -> str:
+    return f"(to_tsvector('swedish', {doc}) || to_tsvector('english', {doc}))"
 
 
 # ─── Node state filters ───────────────────────────────────────────────
@@ -201,6 +399,8 @@ def _node_text_condition(pattern: str, scope: str):
             NodeAttachment.extracted_text.ilike(pattern),
         )
     )
+    if scope == 'title':
+        return sa.or_(Node.title.ilike(pattern), Node.ref_code.ilike(pattern))
     if scope == 'description':
         return description
     if scope == 'notes':
@@ -235,6 +435,17 @@ def _agent_text_condition(pattern: str, scope: str):
             AgentNote.content.ilike(pattern),
         )
     )
+    if scope == 'title':
+        return sa.or_(
+            Agent.name.ilike(pattern),
+            Agent.authorized_form.ilike(pattern),
+            sa.exists(
+                sa.select(AgentNameForm.id).where(
+                    AgentNameForm.agent_id == Agent.id,
+                    AgentNameForm.name.ilike(pattern),
+                )
+            ),
+        )
     if scope == 'description':
         return description
     if scope == 'notes':
@@ -384,9 +595,17 @@ def _pg_node_query(
 
     rank_sql = "0.0"
     if has_q:
-        scope_where, rank_sql = _pg_scope_sql(_PG_NODE_SCOPES, search_scope(filters))
-        where.extend(scope_where)
         params['q'] = q
+        params.update(_ref_match_params(q))
+        if search_scope(filters) == 'title':
+            vector = _pg_title_vector(_PG_NODE_TITLE_DOC)
+            where.append(f"({vector} @@ {_PG_TSQUERY} OR {_PG_REF_MATCH} > 0)")
+            rank_sql = f"ts_rank({vector}, {_PG_TSQUERY})"
+        else:
+            scope_where, rank_sql = _pg_scope_sql(_PG_NODE_SCOPES, search_scope(filters))
+            where.extend(scope_where)
+
+    ref_sql = _PG_REF_MATCH if has_q else "0"
 
     _pg_state_where(where, params, filters)
     if filters.get('level'):
@@ -473,7 +692,14 @@ def _pg_node_query(
 
     where_sql = ' AND '.join(where)
 
-    order_sql = "rank DESC, n.title" if has_q else "n.ref_code"
+    if has_q:
+        order_sql = (
+            f"{ref_sql} DESC, "
+            f"CASE WHEN {ref_sql} > 0 THEN n.ref_code END, "
+            "rank DESC, n.title"
+        )
+    else:
+        order_sql = "n.ref_code"
 
     sql = sa.text(f"""
         SELECT
@@ -481,6 +707,7 @@ def _pg_node_query(
             n.description_status, n.access_status, n.portal_published,
             n.date_start, n.date_end, n.hierarchy_type_id,
             {rank_sql} AS rank,
+            {ref_sql} AS ref_match,
             COUNT(*) OVER() AS total_count
         FROM nodes n
         WHERE {where_sql}
@@ -490,6 +717,7 @@ def _pg_node_query(
 
     rows = list(db.session.execute(sql, params))
     total = rows[0].total_count if rows else 0
+    snippets = _pg_snippets('node', [r.id for r in rows], q, search_scope(filters)) if has_q else {}
 
     return [
         {
@@ -503,6 +731,8 @@ def _pg_node_query(
             'date_end': row.date_end.year if row.date_end else None,
             'hierarchy_type_id': row.hierarchy_type_id,
             'rank': float(row.rank),
+            'ref_match': int(row.ref_match),
+            'snippet': snippets.get(row.id),
         }
         for row in rows
     ], int(total)
@@ -643,8 +873,11 @@ def _sqlite_node_query(
         )
 
     total = query.count()
+    ref_match = _orm_ref_match(q) if has_q else sa.literal(0)
     if has_q:
         query = query.order_by(
+            ref_match.desc(),
+            sa.case((ref_match > 0, Node.ref_code), else_=None),
             sa.case(
                 (Node.title.ilike(pattern), 1),
                 (Node.ref_code.ilike(pattern), 2),
@@ -654,7 +887,7 @@ def _sqlite_node_query(
         )
     else:
         query = query.order_by(Node.ref_code)
-    nodes = query.limit(limit).offset(offset).all()
+    rows = query.add_columns(ref_match.label('ref_match')).limit(limit).offset(offset).all()
 
     return [
         {
@@ -668,8 +901,10 @@ def _sqlite_node_query(
             'date_end': n.date_end.year if n.date_end else None,
             'hierarchy_type_id': n.hierarchy_type_id,
             'rank': 1.0 if has_q else 0.0,
+            'ref_match': int(ref or 0),
+            'snippet': _text_snippet(_orm_node_texts(n, search_scope(filters)), q) if has_q else None,
         }
-        for n in nodes
+        for n, ref in rows
     ], total
 
 
@@ -702,7 +937,12 @@ def _pg_agent_query(
     filters: dict, limit: int, offset: int
 ) -> tuple[list[dict], int]:
     from app.models.agent import AgentType
-    scope_where, rank_sql = _pg_scope_sql(_PG_AGENT_SCOPES, search_scope(filters))
+    if search_scope(filters) == 'title':
+        vector = _pg_title_vector(_PG_AGENT_TITLE_DOC)
+        scope_where = [f"{vector} @@ {_PG_TSQUERY}"]
+        rank_sql = f"ts_rank({vector}, {_PG_TSQUERY})"
+    else:
+        scope_where, rank_sql = _pg_scope_sql(_PG_AGENT_SCOPES, search_scope(filters))
     where = ["a.institution_id = :institution_id", *scope_where]
     params: dict = {'q': q, 'institution_id': institution_id,
                     'limit': limit, 'offset': offset}
@@ -725,6 +965,7 @@ def _pg_agent_query(
 
     rows = list(db.session.execute(sql, params))
     total = rows[0].total_count if rows else 0
+    snippets = _pg_snippets('agent', [r.id for r in rows], q, search_scope(filters))
 
     return _attach_other_names([
         {
@@ -736,6 +977,7 @@ def _pg_agent_query(
             'date_from': row.date_from,
             'date_to': row.date_to,
             'rank': float(row.rank),
+            'snippet': snippets.get(row.id),
         }
         for row in rows
     ]), int(total)
@@ -772,6 +1014,7 @@ def _sqlite_agent_query(
             'date_from': a.date_from,
             'date_to': a.date_to,
             'rank': 1.0,
+            'snippet': _text_snippet(_orm_agent_texts(a, search_scope(filters)), q),
         }
         for a in agents
     ]), total
@@ -1050,6 +1293,7 @@ def search(
         types = ['nodes']
     elif search_scope(filters) == 'attachments' and 'agents' in types:
         types = [t for t in types if t != 'agents'] or ['nodes']
+    types = _types_for_filters(types, filters)
 
     pg = _is_postgres()
     engine_name = 'postgresql' if pg else 'sqlite'
@@ -1077,7 +1321,8 @@ def search(
     if len(text_types) > 1:
         all_results = sorted(
             node_results + agent_results,
-            key=lambda r: r['rank'], reverse=True
+            key=lambda r: (r.get('ref_match', 0), 0.0 if r.get('ref_match') else r['rank']),
+            reverse=True,
         )
     elif 'nodes' in text_types:
         all_results = node_results
